@@ -62,7 +62,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;bor
 @media(max-width:480px){.botonera{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 /* Dados */
-.dados{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.4rem;margin-bottom:1rem}
+.dados{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.4rem;margin-bottom:1rem}
+@media(max-width:480px){.dados{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .dado{min-height:48px;font:700 1.1rem var(--serif);color:var(--perg);cursor:pointer;background:#0c1124;
   border:1px solid var(--borde);border-radius:10px;transition:transform .15s,border-color .2s,box-shadow .2s,background .2s}
 .dado:hover{border-color:var(--bronce)}
@@ -195,7 +196,8 @@ h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
 .pj[aria-pressed="true"]{border-color:var(--oro);background:#2a2440;box-shadow:0 0 14px #e0bf7455}
 
 /* Sesión de jugador que llegó por enlace: sin opciones de DM */
-body.invitado .solo-inicio-dm{display:none}
+body[data-flujo="jugador"] .solo-inicio-dm,body[data-flujo="dm"] .solo-inicio-jugador{display:none}
+body[data-rol="jugador"] .solo-dm,body[data-rol="dm"] .solo-jugador{display:none}
 #cEscena{scroll-margin-top:.5rem}
 
 /* Hoja de personaje */
@@ -221,14 +223,24 @@ abbr{text-decoration:none}
 .comp span{flex:1;min-width:0}
 .comp output{font:700 1.1rem var(--serif);color:var(--perg2)}
 .comp input:checked~span,.comp input:checked~output{color:var(--oro);font-weight:700}
-.muertes{margin:.3rem 0 .8rem}
-.muerte{display:flex;align-items:center;gap:.7rem;min-height:36px}
-.muerte span{width:4rem}
-.muerte input[data-muerte="fallos"]{accent-color:var(--dano)}
-.muerte input[data-muerte="exitos"]{accent-color:var(--cura)}
+.muertes{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;margin:.3rem 0 .8rem}
+.muertes>span:first-child{font-size:.95rem;color:var(--perg2)}
+.marcas{display:flex;gap:.3rem}
+.casilla{width:2rem;height:2rem;padding:0;font:700 1.1rem/1 var(--sans);color:var(--perg);cursor:pointer;background:#0c1124;border:1px solid var(--borde);border-radius:8px}
+.casilla[data-v="1"]{color:var(--cura);border-color:var(--cura)}
+.casilla[data-v="2"]{color:var(--dano);border-color:var(--dano)}
+.casilla:focus-visible{outline:2px solid var(--magia);outline-offset:2px}
+#hMuerteEst{color:var(--oro);font-weight:700}
 .monedas{display:grid;gap:.4rem;grid-template-columns:repeat(5,minmax(0,1fr))}
 .monedas label{text-align:center}
 .monedas input{text-align:center;padding:.5rem .1rem}
+
+.flujo{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+.flujo .btn[aria-pressed="true"]{border-color:var(--oro);background:#2a2440;box-shadow:0 0 14px #e0bf7455}
+.jug.cria .ini{border-color:var(--dano)}
+.jug.cria.oculto{opacity:.65;border-style:dashed}
+#slotEntrada .escenario{margin:.8rem 0}
+.caja-insp:has(.escenario.con3d) #eRes{display:none}
 
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}

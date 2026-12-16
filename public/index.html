@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Almendra:wght@400;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-flujo="jugador">
 <header class="barra">
   <a class="marca" href="./">D&amp;D for Dummies</a>
   <span class="sub">Calabozos y Dragones</span>
@@ -22,6 +22,10 @@
   <section data-vista="inicio">
     <h1>Tu mesa de Calabozos y Dragones, lista en un minuto</h1>
     <p class="lead">Crea una mesa, comparte el enlace y tiren dados juntos, cada quien desde su dispositivo.</p>
+    <div class="flujo" role="group" aria-label="¿Cómo vas a jugar?">
+      <button class="btn" type="button" data-flujo-btn="jugador" aria-pressed="true">Soy jugador</button>
+      <button class="btn" type="button" data-flujo-btn="dm" aria-pressed="false">Soy DM</button>
+    </div>
     <div class="dos">
       <form class="tarjeta solo-inicio-dm" id="fCrear" autocomplete="off">
         <h2>Crear una mesa (DM)</h2>
@@ -38,7 +42,7 @@
         <p class="nota">El DM automático llegará en una próxima versión.</p>
         <button class="btn primario" type="submit">Crear mesa</button>
       </form>
-      <form class="tarjeta" id="fUnir" autocomplete="off">
+      <form class="tarjeta solo-inicio-jugador" id="fUnir" autocomplete="off">
         <h2>Entrar como jugador</h2>
         <label>Código de la mesa
           <input id="uCodigo" required maxlength="8" class="codigo-in" placeholder="K7M2Q">
@@ -73,7 +77,8 @@
       </div>
       <div class="tarjeta caja-insp">
         <h2>2. Inspiración de entrada</h2>
-        <p class="nota">Tu d20 más tu modificador de iniciativa fija tu lugar en el orden de turnos.</p>
+        <p class="nota">Lanza tu d20: el resultado más tu modificador fija tu lugar en el orden de turnos. Un 20 natural va primero.</p>
+        <div id="slotEntrada"></div>
         <div class="resultado mini-dado" id="eRes" aria-live="polite"><div class="dado3d" id="eDado"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c" d="M32 4 58 19v26L32 60 6 45V19z"/><path class="t" d="M32 15 47 41H17z"/><path class="l" d="M32 4v11M58 19 47 41M6 19l11 22M17 41 32 60M47 41 32 60"/></svg><b id="eNum">–</b></div></div>
         <p class="pv-grande" id="eTexto" role="status">Elige un personaje para tirar.</p>
         <div class="acciones">
@@ -101,7 +106,7 @@
     </div>
 
     <div class="rejilla">
-      <section class="tarjeta ancha" id="cDm" hidden>
+      <section class="tarjeta ancha solo-dm" id="cDm" hidden>
         <h2>Panel del DM</h2>
         <p class="nota">Clave de DM: <b class="codigo" id="dmClave"></b>. Anótala para retomar la mesa en otro dispositivo y no la compartas.</p>
         <div class="dm-cols">
@@ -129,7 +134,7 @@
         </div>
       </section>
 
-      <section class="tarjeta ancha" id="cHoja">
+      <section class="tarjeta ancha solo-jugador" id="cHoja">
         <h2>Tu personaje</h2>
         <p class="nota">Todo se guarda solo. Toca cada sección para abrirla o cerrarla.</p>
         <div class="hoja">
@@ -167,10 +172,10 @@
             <label>Dados de golpe<input data-h="dg" maxlength="30" placeholder="3d10"></label>
             <label>Dados de golpe gastados<input data-h="dgUsados" type="number" min="0" inputmode="numeric"></label>
           </div>
-          <div class="muertes">
-            <h3>Salvaciones contra muerte</h3>
-            <div class="muerte"><span>Éxitos</span><input type="checkbox" data-muerte="exitos" data-n="1" aria-label="Éxitos 1"><input type="checkbox" data-muerte="exitos" data-n="2" aria-label="Éxitos 2"><input type="checkbox" data-muerte="exitos" data-n="3" aria-label="Éxitos 3"></div>
-            <div class="muerte"><span>Fallos</span><input type="checkbox" data-muerte="fallos" data-n="1" aria-label="Fallos 1"><input type="checkbox" data-muerte="fallos" data-n="2" aria-label="Fallos 2"><input type="checkbox" data-muerte="fallos" data-n="3" aria-label="Fallos 3"></div>
+          <div class="muertes" role="group" aria-label="Salvaciones contra muerte" title="Toca cada casilla para alternar: vacía, ✓ éxito, ✕ fallo">
+            <span>Salvaciones contra muerte</span>
+            <span class="marcas" id="hMuerte"><button type="button" class="casilla" data-m="0" aria-label="Tirada 1: sin marcar"></button><button type="button" class="casilla" data-m="1" aria-label="Tirada 2: sin marcar"></button><button type="button" class="casilla" data-m="2" aria-label="Tirada 3: sin marcar"></button><button type="button" class="casilla" data-m="3" aria-label="Tirada 4: sin marcar"></button><button type="button" class="casilla" data-m="4" aria-label="Tirada 5: sin marcar"></button></span>
+            <small id="hMuerteEst" aria-live="polite"></small>
           </div>
           <p class="pv-grande">Iniciativa <b id="hIni">–</b> <span class="nota" id="hTurno"></span></p>
           <p class="nota">Modificador de iniciativa (por Destreza): <b id="hModIni">+0</b></p>
@@ -269,6 +274,7 @@
           <button class="dado" data-d="10" aria-pressed="false">d10</button>
           <button class="dado" data-d="12" aria-pressed="false">d12</button>
           <button class="dado" data-d="20" aria-pressed="true">d20</button>
+          <button class="dado" data-d="100" aria-pressed="false">d100</button>
         </div>
         <div class="campos">
           <label>Cantidad<input id="dN" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
@@ -280,22 +286,23 @@
           <label><input type="radio" name="modo" value="desventaja">Desventaja</label>
         </div>
         <button class="btn primario" id="bTirar">Tirar</button>
-        <div class="escenario" id="escenario">
+        <div id="slotMesa"><div class="escenario" id="escenario">
           <div id="caja3d" aria-hidden="true"></div>
           <div class="resultado" id="res" aria-live="polite"><div class="dado3d" id="d3"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c" d="M32 4 58 19v26L32 60 6 45V19z"/><path class="t" d="M32 15 47 41H17z"/><path class="l" d="M32 4v11M58 19 47 41M6 19l11 22M17 41 32 60M47 41 32 60"/></svg><b id="dNum">–</b></div></div>
           <p class="total3d" id="total3d" aria-live="polite" hidden></p>
-        </div>
+        </div></div>
         <p class="nota" id="estado3d">Cargando dados 3D…</p>
       </section>
 
-      <section class="tarjeta" id="cEnemigos">
+      <section class="tarjeta solo-dm" id="cEnemigos">
         <h2>Enemigos</h2>
-        <p class="nota" id="notaEnemigos" hidden>Pregunta al DM por sus heridas y su estado.</p>
+        
         <ul class="lista" id="enemigos"></ul>
       </section>
 
       <section class="tarjeta">
-        <h2>Mesa y orden de iniciativa</h2>
+        <h2>Mesa</h2>
+        <p class="nota" id="notaMesa" hidden>Para conocer la salud o el estado de una criatura, pregunta al DM.</p>
         <ul class="lista" id="jugadores"></ul>
       </section>
 
@@ -318,7 +325,7 @@
     <h2 id="dlgTit">Crea tu personaje</h2>
     <p class="nota">Solo lo básico. Podrás editar todo después en tu hoja.</p>
     <label>Nombre del personaje<input name="nombre" required maxlength="40"></label>
-    <label>Nombre del jugador<input name="jugador" maxlength="40"></label>
+    <label>Nombre del jugador<input name="jugador" required maxlength="40"></label>
     <label>Clase y nivel<input name="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
     <label>Raza / Linaje<input name="raza" maxlength="60" placeholder="Elfo del bosque"></label>
     <div class="campos">
