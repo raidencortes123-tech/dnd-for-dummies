@@ -26,14 +26,12 @@ const rid = () => Math.random().toString(36).slice(2, 10);
 const plano = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 // Cada nombre (de personaje, de jugador o de criatura) identifica a uno solo en la mesa.
 function choqueNombre(yo, jugs, mons) {
-  const nom = plano(yo.nombre), jug = plano(yo.jugador);
-  if (!jug) return "Escribe tu nombre de jugador para que todos sepan quién actúa.";
-  if (nom === jug) return "El nombre del personaje y el del jugador deben ser distintos.";
+  const nom = plano(yo.nombre);
+  if (!nom) return "Escribe un nombre para tu personaje.";
   const usados = new Set();
-  jugs.filter((j) => j.id !== yo.id).forEach((j) => [j.nombre, j.jugador].forEach((n) => plano(n) && usados.add(plano(n))));
+  jugs.filter((j) => j.id !== yo.id).forEach((j) => plano(j.nombre) && usados.add(plano(j.nombre)));
   mons.forEach((m) => usados.add(plano(m.nombre)));
-  const rep = [yo.nombre, yo.jugador].find((n) => usados.has(plano(n)));
-  return rep ? `El nombre "${rep}" ya está en uso en esta mesa. Elige otro para evitar confusiones.` : null;
+  return usados.has(nom) ? `El nombre "${yo.nombre}" ya está en uso en esta mesa. Elige otro para evitar confusiones.` : null;
 }
 const normCodigo = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
 const codigoAzar = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from({ length: 5 }, () => a[azar(a.length)]).join(""); };
@@ -74,6 +72,14 @@ function errorRed(err) {
     : "No se pudo conectar con la mesa. Revisa tu conexión e inténtalo de nuevo.");
 }
 
+// Errores del flujo de jugador: se registran con su código real y el aviso dice qué paso falló.
+function errorJugador(err, paso) {
+  console.error(`[Jugador] Falló: ${paso}.`, "código:", err?.code, "| mensaje:", err?.message, err);
+  aviso(err?.code === "permission-denied"
+    ? "Firestore bloqueó la acción. Revisa las reglas de seguridad de tu base de datos."
+    : `No se pudo ${paso} (${err?.code || err?.name || "error"}). Abre la consola del navegador para ver el detalle.`);
+}
+
 /* ---------- Reglas de la hoja de personaje ---------- */
 const ATRIBUTOS = ["fue", "des", "con", "int", "sab", "car"];
 const modDe = (v) => Math.floor((v - 10) / 2);
@@ -93,7 +99,7 @@ function normalizar(p) {
   return {
     raza: "", trasfondo: "", alineamiento: "", jugador: "", px: 0, comp: 2, ca: 10, vel: 30, temp: 0,
     dg: "", dgUsados: 0, exitos: 0, fallos: 0, inventario: "", capacidades: "", nota: "", clase: "",
-    ...p, attr, mod: modDe(attr.des), intel: attr.int, muerte: muertePrevia(p),
+    ...p, jugador: "", attr, mod: modDe(attr.des), intel: attr.int, muerte: muertePrevia(p),
     mon: { pc: 0, pp: 0, pe: 0, po: 0, ppt: 0, ...p.mon },
     salv: p.salv ?? [], hab: p.hab ?? [], inspiracion: Math.max(0, ent(p.inspiracion, 0))
   };
@@ -193,9 +199,9 @@ function pintarEntrada(auto) {
   lista.sort((a, b) => (b.id === ult) - (a.id === ult));
   if (!lista.some((p) => p.id === elegido)) elegido = lista[0]?.id ?? null;
   $("#listaPj").innerHTML = lista.length
-    ? lista.map((p) => `<li><button class="pj" data-id="${esc(p.id)}" aria-pressed="${p.id === elegido}"><strong>${esc(p.nombre)}</strong>
+    ? lista.map((p) => `<li class="pj-fila"><button class="pj" data-id="${esc(p.id)}" aria-pressed="${p.id === elegido}"><strong>${esc(p.nombre)}</strong>
         <span>${esc(p.clase || "Sin clase")}. Vida ${esc(p.vida)}/${esc(p.vidaMax)}</span>
-        ${p.id === ult ? "<em>Último usado en este navegador</em>" : ""}</button></li>`).join("")
+        ${p.id === ult ? "<em>Último usado en este navegador</em>" : ""}</button><button class="btn mini dano pj-borrar" data-borrar="${esc(p.id)}" aria-label="Eliminar a ${esc(p.nombre)}">Eliminar</button></li>`).join("")
     : `<li class="vacio">Aún no tienes personajes en este navegador. Crea uno rápido para entrar.</li>`;
   pintarCajaD20();
   vista("entrada");
@@ -215,6 +221,8 @@ function pintarCajaD20() {
 }
 
 $("#listaPj").addEventListener("click", (e) => {
+  const x = e.target.closest("[data-borrar]");
+  if (x) return tirandoEntrada ? null : pedirBorrado(x.dataset.borrar);
   const b = e.target.closest(".pj");
   if (!b || tirandoEntrada) return;
   elegido = b.dataset.id;
@@ -243,14 +251,18 @@ $("#bEntrar").onclick = async () => {
   const p = personajes().find((x) => x.id === elegido), v = p && entradaDe(p.id);
   if (!v) return;
   $("#bEntrar").disabled = true;
-  try { // nombres únicos: se comparan contra jugadores, DM y criaturas ya presentes
-    const [js, ms] = await Promise.all([getDocs(collection(db, "mesas", S.codigo, "jugadores")), getDocs(collection(db, "mesas", S.codigo, "monstruos"))]);
-    const msg = choqueNombre(p, js.docs.map((d) => ({ id: d.id, ...d.data() })), ms.docs.map((d) => d.data()));
-    if (msg) { $("#bEntrar").disabled = false; aviso(msg); return abrirDlg(p); }
-  } catch (err) { $("#bEntrar").disabled = false; return errorRed(err); }
-  await entrar({ ...p, iniciativa: v.total, d20: v.dado });
+  // Nombre único: comprobación de cortesía. Si no se puede leer, se registra en consola y se sigue.
+  let msg = null;
+  try {
+    const [js, ms] = await limite(Promise.all([getDocs(collection(db, "mesas", S.codigo, "jugadores")), getDocs(collection(db, "mesas", S.codigo, "monstruos"))]), 6000);
+    msg = choqueNombre(p, js.docs.map((d) => ({ id: d.id, ...d.data() })), ms.docs.map((d) => d.data()));
+  } catch (err) { console.warn("[Jugador] No se pudo comprobar si el nombre está repetido; se continúa.", "código:", err?.code, "| mensaje:", err?.message, err); }
+  if (msg) { $("#bEntrar").disabled = false; aviso(msg); return abrirDlg(p); }
+  try {
+    await entrar({ ...p, iniciativa: v.total, d20: v.dado });
+  } catch (err) { $("#bEntrar").disabled = false; return errorJugador(err, "entrar a la mesa"); }
   $("#bEntrar").disabled = false;
-  if (!S.yo || v.publicada) return;
+  if (!S.yo || v.publicada || sinRegistro) return;
   guardarEntrada(p.id, { ...v, publicada: true });
   publicarTirada(S.codigo, {
     autor: S.yo.nombre, texto: `Entrada a la mesa (1d20${modTxt(v.mod)})`,
@@ -263,12 +275,40 @@ $("#bOtra").onclick = () => {
   vista("inicio");
 };
 
+let porBorrar = null;
+function pedirBorrado(id) {
+  const p = personajes().find((x) => x.id === id);
+  if (!p) return;
+  porBorrar = id;
+  $("#borrarTxt").textContent = `Se eliminará a "${p.nombre}" de este navegador y de la mesa. Esta acción no se puede deshacer.`;
+  $("#dlgBorrar").showModal();
+}
+$("#borrarNo").onclick = () => $("#dlgBorrar").close();
+$("#borrarSi").onclick = async () => {
+  const id = porBorrar; porBorrar = null;
+  $("#dlgBorrar").close();
+  const p = id && personajes().find((x) => x.id === id);
+  if (!p) return;
+  guardar(LS.pers, leer(LS.pers, []).filter((x) => x.id !== id));
+  if (leer(LS.ult, null) === id) guardar(LS.ult, null);
+  const t = leer(LS.entrada, {}); // también sus tiradas de entrada en cualquier mesa
+  Object.keys(t).forEach((k) => { if (k.endsWith(`:${id}`)) delete t[k]; });
+  guardar(LS.entrada, t);
+  if (elegido === id) elegido = null;
+  pintarEntrada();
+  aviso(`${p.nombre} eliminado.`);
+  if (S.codigo) { // si seguía registrado en esta mesa, se quita también de Firestore
+    try { await deleteDoc(refJug(id)); await deleteDoc(refFicha(id)); }
+    catch (err) { console.warn("[Jugador] No se pudo quitar el registro de la mesa.", "código:", err?.code, "| mensaje:", err?.message); }
+  }
+};
+
 let editando = null;
 function abrirDlg(p) {
   const f = $("#fPj"); f.reset(); editando = p?.id ?? null;
   $("#dlgTit").textContent = p ? "Ajusta tus nombres" : "Crea tu personaje";
   if (p) {
-    ["nombre", "jugador", "clase", "raza"].forEach((k) => { f.elements[k].value = p[k] ?? ""; });
+    ["nombre", "clase", "raza"].forEach((k) => { f.elements[k].value = p[k] ?? ""; });
     f.elements.vida.value = p.vida; f.elements.vidaMax.value = p.vidaMax;
     ATRIBUTOS.forEach((k) => { f.elements[k].value = p.attr[k]; });
   }
@@ -279,14 +319,12 @@ $("#dlgCancel").onclick = () => $("#dlg").close();
 $("#fPj").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const nombre = f.get("nombre").trim(), jugador = f.get("jugador").trim();
+  const nombre = f.get("nombre").trim();
   if (!nombre) return aviso("Ponle un nombre a tu personaje.");
-  if (!jugador) return aviso("Escribe tu nombre de jugador para que todos sepan quién actúa.");
-  if (plano(nombre) === plano(jugador)) return aviso("El nombre del personaje y el del jugador deben ser distintos.");
   const base = editando ? personajes().find((x) => x.id === editando) : null;
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
   const p = normalizar({
-    ...base, id: base?.id ?? rid(), rol: "jugador", nombre, jugador, clase: f.get("clase").trim(),
+    ...base, id: base?.id ?? rid(), rol: "jugador", nombre, clase: f.get("clase").trim(),
     raza: f.get("raza").trim(), vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
     attr: Object.fromEntries(ATRIBUTOS.map((k) => [k, ent(f.get(k), 10)]))
   });
@@ -298,13 +336,33 @@ $("#fPj").addEventListener("submit", (e) => {
   pintarEntrada();
 });
 
+// Solo jugador: sin undefined/NaN. Si la hoja completa falla, se reintenta con los datos básicos.
+const limpiar = (o) => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? 0 : v)));
+let sinRegistro = false;
+async function escribirJugador() {
+  const { actualizado, ...datos } = datosPublicos();
+  const ts = { actualizado: serverTimestamp() };
+  try { await setDoc(refJug(S.yo.id), { ...limpiar(datos), ...ts }, { merge: true }); }
+  catch (err) {
+    console.error("[Jugador] No se pudo guardar la hoja completa; se reintenta con los datos básicos.", "código:", err?.code, "| mensaje:", err?.message, err);
+    const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades } = S.yo;
+    await setDoc(refJug(S.yo.id), { ...limpiar({ nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades }), ...ts }, { merge: true });
+  }
+}
 async function entrar(p) {
   S.yo = { ...normalizar(p), iniciativa: p.iniciativa ?? null, d20: p.d20 ?? null };
   persistirLocal();
+  const esDm = S.yo.rol === "dm";
+  sinRegistro = false;
   try {
-    await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
-  } catch (err) { S.yo = null; return errorRed(err); }
-  if (S.yo.rol !== "dm") crearFicha();
+    if (esDm) await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
+    else await escribirJugador();
+  } catch (err) {
+    if (esDm) { S.yo = null; return errorRed(err); } // el flujo del DM no cambia
+    sinRegistro = true; // el jugador entra igual para poder ver la mesa
+    errorJugador(err, "registrar tu personaje en la mesa");
+  }
+  if (!esDm && !sinRegistro) crearFicha();
   $("#mNombre").textContent = S.mesa.nombre;
   $("#mCodigo").textContent = S.codigo;
   $("#cHoja").hidden = S.yo.rol === "dm";
@@ -347,7 +405,7 @@ function persistirLocal() {
 async function cambiar(parcial) {
   Object.assign(S.yo, parcial);
   persistirLocal();
-  try { await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true }); } catch (err) { errorRed(err); }
+  try { await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true }); } catch (err) { errorJugador(err, "guardar tu ficha"); }
 }
 
 /* ---------- Hoja del personaje ---------- */
@@ -413,7 +471,7 @@ $("#cHoja").addEventListener("change", (e) => {
   } else if (t.dataset.h) {
     const [campo, sub] = t.dataset.h.split(".");
     const valor = t.type === "number" ? ent(t.value, 0) : t.value.trim();
-    if (campo === "nombre" || campo === "jugador") { // nombres únicos y sin ambigüedad
+    if (campo === "nombre") { // nombre único en la mesa
       const msg = !valor ? "Este nombre no puede quedar vacío." : choqueNombre({ ...y, [campo]: valor }, S.jugadores, S.monstruos);
       if (msg) { t.value = y[campo] ?? ""; return aviso(msg); }
     }
@@ -780,7 +838,7 @@ async function crearFicha() {
     const s = await getDoc(refFicha(S.yo.id));
     if (s.exists()) await updateDoc(refFicha(S.yo.id), { nombre: S.yo.nombre });
     else await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre, x: azar(6), y: 0 });
-  } catch (err) { errorRed(err); }
+  } catch (err) { errorJugador(err, "colocar tu ficha en el mapa"); }
 }
 function pintarFichas() {
   const dm = S.yo?.rol === "dm";

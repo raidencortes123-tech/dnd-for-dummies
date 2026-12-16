@@ -235,6 +235,10 @@ abbr{text-decoration:none}
 .monedas label{text-align:center}
 .monedas input{text-align:center;padding:.5rem .1rem}
 
+.pj-fila{display:flex;gap:.5rem;align-items:center}
+.pj-fila .pj{flex:1;width:auto;min-width:0}
+.pj-borrar{flex:none}
+#dlgBorrar h2{font-size:1.25rem}
 .flujo{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 .flujo .btn[aria-pressed="true"]{border-color:var(--oro);background:#2a2440;box-shadow:0 0 14px #e0bf7455}
 .jug.cria .ini{border-color:var(--dano)}

@@ -141,12 +141,12 @@
         <details>
           <summary>Identificación</summary>
           <div class="campos">
-            <label>Nombre del personaje<input data-h="nombre" maxlength="40"></label>
+            <label>Nombre<input data-h="nombre" maxlength="40"></label>
             <label>Clase y nivel<input data-h="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
             <label>Raza / Linaje<input data-h="raza" maxlength="60" placeholder="Elfo del bosque"></label>
             <label>Trasfondo<input data-h="trasfondo" maxlength="60" placeholder="Acólito"></label>
             <label>Alineamiento<select data-h="alineamiento"><option value="">Sin definir</option><option>Legal bueno</option><option>Neutral bueno</option><option>Caótico bueno</option><option>Legal neutral</option><option>Neutral</option><option>Caótico neutral</option><option>Legal malvado</option><option>Neutral malvado</option><option>Caótico malvado</option></select></label>
-            <label>Nombre del jugador<input data-h="jugador" maxlength="40"></label>
+            
             <label>Puntos de experiencia (PX)<input data-h="px" type="number" min="0" inputmode="numeric"></label>
           </div>
         </details>
@@ -324,8 +324,7 @@
   <form id="fPj" autocomplete="off">
     <h2 id="dlgTit">Crea tu personaje</h2>
     <p class="nota">Solo lo básico. Podrás editar todo después en tu hoja.</p>
-    <label>Nombre del personaje<input name="nombre" required maxlength="40"></label>
-    <label>Nombre del jugador<input name="jugador" required maxlength="40"></label>
+    <label>Nombre<input name="nombre" required maxlength="40" placeholder="Thorin Escudo de Roble"></label>
     <label>Clase y nivel<input name="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
     <label>Raza / Linaje<input name="raza" maxlength="60" placeholder="Elfo del bosque"></label>
     <div class="campos">
@@ -347,6 +346,15 @@
       <button type="submit" class="btn primario">Guardar personaje</button>
     </menu>
   </form>
+</dialog>
+
+<dialog id="dlgBorrar" aria-labelledby="borrarTit">
+  <h2 id="borrarTit">¿Estás seguro de que deseas eliminar este personaje?</h2>
+  <p class="nota" id="borrarTxt"></p>
+  <menu>
+    <button type="button" class="btn sec" id="borrarNo">Cancelar</button>
+    <button type="button" class="btn dano" id="borrarSi">Eliminar</button>
+  </menu>
 </dialog>
 
 <div class="aviso" id="aviso" role="status"></div>
