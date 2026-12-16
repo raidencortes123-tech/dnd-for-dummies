@@ -60,10 +60,10 @@ function setFlujo(f) {
   document.body.dataset.flujo = f;
   $$("[data-flujo-btn]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.flujoBtn === f));
 }
-function aviso(t) {
+function aviso(t, ms = 3000) {
   const e = $("#aviso");
   e.textContent = t; e.classList.add("ver");
-  clearTimeout(aviso.t); aviso.t = setTimeout(() => e.classList.remove("ver"), 3000);
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => e.classList.remove("ver"), ms);
 }
 function errorRed(err) {
   console.error(err);
@@ -72,39 +72,76 @@ function errorRed(err) {
     : "No se pudo conectar con la mesa. Revisa tu conexión e inténtalo de nuevo.");
 }
 
-// Errores del flujo de jugador: se registran con su código real y el aviso dice qué paso falló.
+// Errores del flujo de jugador: imprime el error real y lo muestra en el aviso.
 function errorJugador(err, paso) {
-  console.error(`[Jugador] Falló: ${paso}.`, "código:", err?.code, "| mensaje:", err?.message, err);
-  aviso(err?.code === "permission-denied"
-    ? "Firestore bloqueó la acción. Revisa las reglas de seguridad de tu base de datos."
-    : `No se pudo ${paso} (${err?.code || err?.name || "error"}). Abre la consola del navegador para ver el detalle.`);
+  console.error(`[Jugador] Error al ${paso}:`, err);
+  if (err?.code === "permission-denied") {
+    aviso("Firestore bloqueó la acción. Revisa las reglas de seguridad de tu base de datos.", 5500);
+    return;
+  }
+  const detalle = [err?.code, err?.message].filter(Boolean).join(": ");
+  aviso(`No se pudo ${paso}${detalle ? ` (${detalle})` : ""}.`, 5500);
 }
 
 /* ---------- Reglas de la hoja de personaje ---------- */
 const ATRIBUTOS = ["fue", "des", "con", "int", "sab", "car"];
+const MONEDAS = ["pc", "pp", "pe", "po", "ppt"];
 const modDe = (v) => Math.floor((v - 10) / 2);
 const signo = (n) => (n < 0 ? "−" : "+") + Math.abs(n);
 
 // Salvaciones contra muerte: 5 casillas (0 vacía, 1 éxito, 2 fallo). Convierte los contadores antiguos.
 const muertePrevia = (p) => {
-  const m = Array.isArray(p.muerte) ? p.muerte.map((v) => rango(ent(v, 0), 0, 2))
-    : [...Array(rango(ent(p.exitos, 0), 0, 3)).fill(1), ...Array(rango(ent(p.fallos, 0), 0, 3)).fill(2)];
+  const m = Array.isArray(p?.muerte) ? p.muerte.map((v) => rango(ent(v, 0), 0, 2))
+    : [...Array(rango(ent(p?.exitos, 0), 0, 3)).fill(1), ...Array(rango(ent(p?.fallos, 0), 0, 3)).fill(2)];
   return Array.from({ length: 5 }, (_, i) => m[i] ?? 0);
 };
-// Completa los campos que falten, para que los personajes de versiones anteriores sigan sirviendo.
-function normalizar(p) {
-  // Sin características guardadas: la Destreza conserva el modificador de iniciativa que ya tenía.
-  const previos = p.attr ?? { des: 10 + 2 * ent(p.mod, 0), int: ent(p.intel, 10) };
-  const attr = Object.fromEntries(ATRIBUTOS.map((k) => [k, rango(ent(previos[k], 10), 1, 30)]));
+// Completa y sanea los campos del jugador para compatibilidad entre versiones y Firestore.
+function normalizar(raw) {
+  const p = raw && typeof raw === "object" ? raw : {};
+  const attrSrc = p.attr && typeof p.attr === "object" ? p.attr : { des: 10 + 2 * ent(p.mod, 0), int: ent(p.intel, 10) };
+  const attr = Object.fromEntries(ATRIBUTOS.map((k) => [k, rango(ent(attrSrc[k], 10), 1, 30)]));
+  const monSrc = p.mon && typeof p.mon === "object" ? p.mon : {};
+  const mon = Object.fromEntries(MONEDAS.map((k) => [k, Math.max(0, ent(monSrc[k], 0))]));
+  const muerte = muertePrevia(p);
+  const vidaMax = Math.max(1, ent(p.vidaMax, 10));
+  const vida = rango(ent(p.vida, vidaMax), 0, vidaMax);
+  const id = typeof p.id === "string" && p.id.trim() ? p.id.trim().replace(/\//g, "_") : rid();
+  const nombre = String(p.nombre || p.jugador || "").trim();
+  const { jugador: _omit, ...resto } = p;
   return {
-    raza: "", trasfondo: "", alineamiento: "", jugador: "", px: 0, comp: 2, ca: 10, vel: 30, temp: 0,
-    dg: "", dgUsados: 0, exitos: 0, fallos: 0, inventario: "", capacidades: "", nota: "", clase: "",
-    ...p, jugador: "", attr, mod: modDe(attr.des), intel: attr.int, muerte: muertePrevia(p),
-    mon: { pc: 0, pp: 0, pe: 0, po: 0, ppt: 0, ...p.mon },
-    salv: p.salv ?? [], hab: p.hab ?? [], inspiracion: Math.max(0, ent(p.inspiracion, 0))
+    ...resto,
+    id,
+    rol: p.rol === "dm" ? "dm" : "jugador",
+    nombre,
+    clase: String(p.clase ?? ""),
+    raza: String(p.raza ?? ""),
+    trasfondo: String(p.trasfondo ?? ""),
+    alineamiento: String(p.alineamiento ?? ""),
+    px: Math.max(0, ent(p.px, 0)),
+    comp: rango(ent(p.comp, 2), 0, 9),
+    ca: Math.max(0, ent(p.ca, 10)),
+    vel: Math.max(0, ent(p.vel, 30)),
+    vidaMax,
+    vida,
+    temp: Math.max(0, ent(p.temp, 0)),
+    dg: String(p.dg ?? ""),
+    dgUsados: Math.max(0, ent(p.dgUsados, 0)),
+    muerte,
+    exitos: muerte.filter((v) => v === 1).length,
+    fallos: muerte.filter((v) => v === 2).length,
+    inventario: String(p.inventario ?? ""),
+    capacidades: String(p.capacidades ?? ""),
+    nota: String(p.nota ?? ""),
+    attr,
+    mod: modDe(attr.des),
+    intel: attr.int,
+    mon,
+    salv: Array.isArray(p.salv) ? p.salv.map(String).filter(Boolean) : [],
+    hab: Array.isArray(p.hab) ? p.hab.map(String).filter(Boolean) : [],
+    inspiracion: Math.max(0, ent(p.inspiracion, 0))
   };
 }
-const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "jugador", "px", "comp", "ca", "vel", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
+const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "px", "comp", "ca", "vel", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
 
 /* ---------- Sesión de DM: crear o retomar ---------- */
 $("#cCodigo").value = codigoAzar();
@@ -183,7 +220,20 @@ async function abrirMesa(c, porEnlace = false) {
 
 /* ---------- Entrada del jugador: personaje y d20 ---------- */
 let elegido = null, tirandoEntrada = false;
-const personajes = () => leer(LS.pers, []).filter((p) => p.rol !== "dm");
+function personajes() {
+  const raw = leer(LS.pers, []);
+  if (!Array.isArray(raw)) return [];
+  let reparado = false;
+  const lista = raw.map((p) => {
+    if (!p || typeof p !== "object") { reparado = true; return null; }
+    if (p.rol === "dm") return p;
+    const norm = normalizar(p);
+    if (!p.id || norm.id !== p.id || "jugador" in p) reparado = true;
+    return norm;
+  }).filter(Boolean);
+  if (reparado) guardar(LS.pers, lista);
+  return lista.filter((p) => p.rol !== "dm");
+}
 const claveEntrada = (id) => `${S.codigo}:${id}`;
 const entradaDe = (id) => leer(LS.entrada, {})[claveEntrada(id)];
 function guardarEntrada(id, valor) {
@@ -199,9 +249,9 @@ function pintarEntrada(auto) {
   lista.sort((a, b) => (b.id === ult) - (a.id === ult));
   if (!lista.some((p) => p.id === elegido)) elegido = lista[0]?.id ?? null;
   $("#listaPj").innerHTML = lista.length
-    ? lista.map((p) => `<li class="pj-fila"><button class="pj" data-id="${esc(p.id)}" aria-pressed="${p.id === elegido}"><strong>${esc(p.nombre)}</strong>
+    ? lista.map((p) => `<li class="pj-fila"><button type="button" class="pj" data-id="${esc(p.id)}" aria-pressed="${p.id === elegido}"><strong>${esc(p.nombre || "Sin nombre")}</strong>
         <span>${esc(p.clase || "Sin clase")}. Vida ${esc(p.vida)}/${esc(p.vidaMax)}</span>
-        ${p.id === ult ? "<em>Último usado en este navegador</em>" : ""}</button><button class="btn mini dano pj-borrar" data-borrar="${esc(p.id)}" aria-label="Eliminar a ${esc(p.nombre)}">Eliminar</button></li>`).join("")
+        ${p.id === ult ? "<em>Último usado en este navegador</em>" : ""}</button><button type="button" class="btn mini dano pj-borrar" data-borrar="${esc(p.id)}" aria-label="Eliminar a ${esc(p.nombre || "personaje")}">Eliminar</button></li>`).join("")
     : `<li class="vacio">Aún no tienes personajes en este navegador. Crea uno rápido para entrar.</li>`;
   pintarCajaD20();
   vista("entrada");
@@ -215,7 +265,7 @@ function pintarCajaD20() {
   $("#eRes").className = "resultado mini-dado" + (v?.crit ? " " + v.crit : "");
   $("#eNum").textContent = v ? v.dado : "–";
   $("#eTexto").textContent = v ? `${v.dado === 20 ? "¡20 natural! " : ""}Tu iniciativa: ${v.total} (dado ${v.dado}${v.mod ? " " + modTxt(v.mod) : ""})`
-    : p ? `Tira por ${p.nombre}.` : "Elige un personaje para tirar.";
+    : p ? `Tira por ${p.nombre || "tu personaje"}.` : "Elige un personaje para tirar.";
   $("#bTiraEntrada").disabled = !p || !!v;
   $("#bEntrar").disabled = !v;
 }
@@ -235,39 +285,86 @@ $("#bTiraEntrada").onclick = async () => {
   if (!p || tirandoEntrada || entradaDe(p.id)) return;
   tirandoEntrada = true;
   ["#bTiraEntrada", "#bNuevoPj", "#bEntrar"].forEach((s) => { $(s).disabled = true; });
-  if (cargandoCaja) await Promise.race([cargandoCaja, new Promise((ok) => setTimeout(ok, 3000))]);
-  const mod = normalizar(p).mod;
-  if (!caja && RETRASO) $("#eDado").classList.add("rueda");
-  const { valores, en3d } = await lanzar(1, 20, COLOR_VENTAJA); // dice-box; si no hay 3D, generador seguro
-  const dado = valores[0];
-  guardarEntrada(p.id, { dado, mod, total: Math.max(0, dado + mod), crit: dado === 20 ? "nat20" : dado === 1 ? "nat1" : "" });
-  if (!en3d && RETRASO) await new Promise((ok) => setTimeout(ok, RETRASO));
-  tirandoEntrada = false; $("#bNuevoPj").disabled = false;
-  pintarCajaD20();
-  $("#eDado").classList.add("fin");
+  try {
+    if (cargandoCaja) await Promise.race([cargandoCaja, new Promise((ok) => setTimeout(ok, 3000))]);
+    const mod = normalizar(p).mod;
+    if (!caja && RETRASO) $("#eDado").classList.add("rueda");
+    const { valores, en3d } = await lanzar(1, 20, COLOR_VENTAJA); // dice-box; si no hay 3D, generador seguro
+    const dado = rango(ent(valores?.[0], 1), 1, 20);
+    guardarEntrada(p.id, {
+      dado,
+      mod,
+      total: Math.max(0, dado + mod),
+      crit: dado === 20 ? "nat20" : dado === 1 ? "nat1" : ""
+    });
+    if (!en3d && RETRASO) await new Promise((ok) => setTimeout(ok, RETRASO));
+  } catch (err) {
+    errorJugador(err, "tirar tu d20 de entrada");
+  } finally {
+    tirandoEntrada = false;
+    $("#bNuevoPj").disabled = false;
+    pintarCajaD20();
+    $("#eDado").classList.add("fin");
+  }
 };
 
 $("#bEntrar").onclick = async () => {
-  const p = personajes().find((x) => x.id === elegido), v = p && entradaDe(p.id);
-  if (!v) return;
+  if (!S.codigo) return aviso("No hay una mesa seleccionada.");
+  const raw = personajes().find((x) => x.id === elegido);
+  const v = raw && entradaDe(raw.id);
+  if (!raw || !v) return;
+
+  const p = normalizar(raw);
+  if (!p.nombre) {
+    aviso("Ponle un nombre a tu personaje antes de entrar.");
+    return abrirDlg(p);
+  }
+
   $("#bEntrar").disabled = true;
-  // Nombre único: comprobación de cortesía. Si no se puede leer, se registra en consola y se sigue.
+  // Comprueba que el nombre no choque con otro participante o criatura en la mesa.
   let msg = null;
   try {
-    const [js, ms] = await limite(Promise.all([getDocs(collection(db, "mesas", S.codigo, "jugadores")), getDocs(collection(db, "mesas", S.codigo, "monstruos"))]), 6000);
+    const [js, ms] = await limite(Promise.all([
+      getDocs(collection(db, "mesas", S.codigo, "jugadores")),
+      getDocs(collection(db, "mesas", S.codigo, "monstruos"))
+    ]), 6000);
     msg = choqueNombre(p, js.docs.map((d) => ({ id: d.id, ...d.data() })), ms.docs.map((d) => d.data()));
-  } catch (err) { console.warn("[Jugador] No se pudo comprobar si el nombre está repetido; se continúa.", "código:", err?.code, "| mensaje:", err?.message, err); }
-  if (msg) { $("#bEntrar").disabled = false; aviso(msg); return abrirDlg(p); }
+  } catch (err) {
+    console.warn("[Jugador] No se pudo comprobar si el nombre está repetido; se continúa.", err);
+  }
+  if (msg) {
+    $("#bEntrar").disabled = false;
+    aviso(msg);
+    return abrirDlg(p);
+  }
+
+  const d20 = rango(ent(v.dado, 1), 1, 20);
+  const modEntrada = ent(v.mod, p.mod);
+  const iniciativa = Math.max(0, ent(v.total, d20 + modEntrada));
+  const crit = v.crit || (d20 === 20 ? "nat20" : d20 === 1 ? "nat1" : "");
+
   try {
-    await entrar({ ...p, iniciativa: v.total, d20: v.dado });
-  } catch (err) { $("#bEntrar").disabled = false; return errorJugador(err, "entrar a la mesa"); }
+    await entrar({ ...p, iniciativa, d20 });
+  } catch (err) {
+    $("#bEntrar").disabled = false;
+    return errorJugador(err, "entrar a la mesa");
+  }
   $("#bEntrar").disabled = false;
-  if (!S.yo || v.publicada || sinRegistro) return;
-  guardarEntrada(p.id, { ...v, publicada: true });
-  publicarTirada(S.codigo, {
-    autor: S.yo.nombre, texto: `Entrada a la mesa (1d20${modTxt(v.mod)})`,
-    detalle: `[${v.dado}]${v.mod ? " " + modTxt(v.mod) : ""}`, total: v.total, crit: v.crit
-  });
+
+  if (!S.yo || v.publicada) return;
+  try {
+    await addDoc(collection(db, "mesas", S.codigo, "tiradas"), {
+      autor: S.yo.nombre,
+      texto: `Entrada a la mesa (1d20${modTxt(modEntrada)})`,
+      detalle: `[${d20}]${modEntrada ? " " + modTxt(modEntrada) : ""}`,
+      total: iniciativa,
+      crit,
+      ts: serverTimestamp()
+    });
+    guardarEntrada(p.id, { dado: d20, mod: modEntrada, total: iniciativa, crit, publicada: true });
+  } catch (err) {
+    errorJugador(err, "publicar tu tirada de entrada");
+  }
 };
 
 $("#bOtra").onclick = () => {
@@ -280,10 +377,11 @@ function pedirBorrado(id) {
   const p = personajes().find((x) => x.id === id);
   if (!p) return;
   porBorrar = id;
-  $("#borrarTxt").textContent = `Se eliminará a "${p.nombre}" de este navegador y de la mesa. Esta acción no se puede deshacer.`;
+  $("#borrarTxt").textContent = `Se eliminará a "${p.nombre || "Sin nombre"}" de este navegador y de la mesa. Esta acción no se puede deshacer.`;
   $("#dlgBorrar").showModal();
 }
-$("#borrarNo").onclick = () => $("#dlgBorrar").close();
+$("#borrarNo").onclick = () => { porBorrar = null; $("#dlgBorrar").close(); };
+$("#dlgBorrar").addEventListener("cancel", () => { porBorrar = null; });
 $("#borrarSi").onclick = async () => {
   const id = porBorrar; porBorrar = null;
   $("#dlgBorrar").close();
@@ -296,21 +394,22 @@ $("#borrarSi").onclick = async () => {
   guardar(LS.entrada, t);
   if (elegido === id) elegido = null;
   pintarEntrada();
-  aviso(`${p.nombre} eliminado.`);
+  aviso(`${p.nombre || "Personaje"} eliminado.`);
   if (S.codigo) { // si seguía registrado en esta mesa, se quita también de Firestore
     try { await deleteDoc(refJug(id)); await deleteDoc(refFicha(id)); }
-    catch (err) { console.warn("[Jugador] No se pudo quitar el registro de la mesa.", "código:", err?.code, "| mensaje:", err?.message); }
+    catch (err) { console.error("[Jugador] Error al eliminar el registro de la mesa:", err); }
   }
 };
 
 let editando = null;
 function abrirDlg(p) {
   const f = $("#fPj"); f.reset(); editando = p?.id ?? null;
-  $("#dlgTit").textContent = p ? "Ajusta tus nombres" : "Crea tu personaje";
+  $("#dlgTit").textContent = p ? "Edita tu personaje" : "Crea tu personaje";
   if (p) {
-    ["nombre", "clase", "raza"].forEach((k) => { f.elements[k].value = p[k] ?? ""; });
-    f.elements.vida.value = p.vida; f.elements.vidaMax.value = p.vidaMax;
-    ATRIBUTOS.forEach((k) => { f.elements[k].value = p.attr[k]; });
+    const norm = normalizar(p);
+    ["nombre", "clase", "raza"].forEach((k) => { f.elements[k].value = norm[k] ?? ""; });
+    f.elements.vida.value = norm.vida; f.elements.vidaMax.value = norm.vidaMax;
+    ATRIBUTOS.forEach((k) => { f.elements[k].value = norm.attr[k]; });
   }
   $("#dlg").showModal();
 }
@@ -319,13 +418,13 @@ $("#dlgCancel").onclick = () => $("#dlg").close();
 $("#fPj").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const nombre = f.get("nombre").trim();
+  const nombre = String(f.get("nombre") ?? "").trim();
   if (!nombre) return aviso("Ponle un nombre a tu personaje.");
   const base = editando ? personajes().find((x) => x.id === editando) : null;
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
   const p = normalizar({
-    ...base, id: base?.id ?? rid(), rol: "jugador", nombre, clase: f.get("clase").trim(),
-    raza: f.get("raza").trim(), vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
+    ...base, id: base?.id ?? rid(), rol: "jugador", nombre, clase: String(f.get("clase") ?? "").trim(),
+    raza: String(f.get("raza") ?? "").trim(), vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
     attr: Object.fromEntries(ATRIBUTOS.map((k) => [k, ent(f.get(k), 10)]))
   });
   $("#dlg").close();
@@ -336,33 +435,33 @@ $("#fPj").addEventListener("submit", (e) => {
   pintarEntrada();
 });
 
-// Solo jugador: sin undefined/NaN. Si la hoja completa falla, se reintenta con los datos básicos.
+// Garantiza tipos válidos y sin undefined/NaN antes de guardar en Firestore.
 const limpiar = (o) => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? 0 : v)));
-let sinRegistro = false;
 async function escribirJugador() {
   const { actualizado, ...datos } = datosPublicos();
-  const ts = { actualizado: serverTimestamp() };
-  try { await setDoc(refJug(S.yo.id), { ...limpiar(datos), ...ts }, { merge: true }); }
-  catch (err) {
-    console.error("[Jugador] No se pudo guardar la hoja completa; se reintenta con los datos básicos.", "código:", err?.code, "| mensaje:", err?.message, err);
-    const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades } = S.yo;
-    await setDoc(refJug(S.yo.id), { ...limpiar({ nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades }), ...ts }, { merge: true });
-  }
+  await setDoc(refJug(S.yo.id), { ...limpiar(datos), actualizado: serverTimestamp() }, { merge: true });
 }
 async function entrar(p) {
-  S.yo = { ...normalizar(p), iniciativa: p.iniciativa ?? null, d20: p.d20 ?? null };
-  persistirLocal();
-  const esDm = S.yo.rol === "dm";
-  sinRegistro = false;
-  try {
-    if (esDm) await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
-    else await escribirJugador();
-  } catch (err) {
-    if (esDm) { S.yo = null; return errorRed(err); } // el flujo del DM no cambia
-    sinRegistro = true; // el jugador entra igual para poder ver la mesa
-    errorJugador(err, "registrar tu personaje en la mesa");
+  S.unsubs.forEach((u) => u()); S.unsubs = [];
+  const esDm = p.rol === "dm";
+  if (esDm) {
+    S.yo = { ...normalizar(p), rol: "dm", iniciativa: p.iniciativa ?? null, d20: p.d20 ?? null };
+    try { await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true }); }
+    catch (err) { S.yo = null; return errorRed(err); }
+  } else {
+    const base = normalizar(p);
+    const iniciativa = p.iniciativa === null || p.iniciativa === undefined ? null : Math.max(0, ent(p.iniciativa, 0));
+    const d20 = p.d20 === null || p.d20 === undefined ? null : rango(ent(p.d20, 1), 1, 20);
+    S.yo = { ...base, rol: "jugador", iniciativa, d20 };
+    persistirLocal();
+    try {
+      await escribirJugador();
+    } catch (err) {
+      S.yo = null;
+      throw err;
+    }
+    await crearFicha();
   }
-  if (!esDm && !sinRegistro) crearFicha();
   $("#mNombre").textContent = S.mesa.nombre;
   $("#mCodigo").textContent = S.codigo;
   $("#cHoja").hidden = S.yo.rol === "dm";
@@ -390,14 +489,34 @@ async function entrar(p) {
 }
 
 function datosPublicos() {
-  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades } = S.yo;
-  const datos = { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades, actualizado: serverTimestamp() };
-  if (rol !== "dm") CAMPOS_HOJA.forEach((k) => { datos[k] = S.yo[k]; });
+  if (S.yo.rol === "dm") {
+    const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades } = S.yo;
+    return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades, actualizado: serverTimestamp() };
+  }
+  const y = normalizar(S.yo);
+  const iniciativa = S.yo.iniciativa === null || S.yo.iniciativa === undefined ? null : Math.max(0, ent(S.yo.iniciativa, 0));
+  const d20 = S.yo.d20 === null || S.yo.d20 === undefined ? null : rango(ent(S.yo.d20, 1), 1, 20);
+  const datos = {
+    nombre: y.nombre || "Aventurero",
+    clase: y.clase,
+    vida: y.vida,
+    vidaMax: y.vidaMax,
+    mod: y.mod,
+    rol: "jugador",
+    iniciativa,
+    d20,
+    nota: y.nota,
+    inspiracion: y.inspiracion,
+    intel: y.intel,
+    capacidades: y.capacidades,
+    actualizado: serverTimestamp()
+  };
+  CAMPOS_HOJA.forEach((k) => { datos[k] = y[k]; });
   return datos;
 }
 function persistirLocal() {
   if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
-  const { iniciativa, d20, ...p } = S.yo; // el turno pertenece a la mesa, no al personaje
+  const { iniciativa, d20, ...p } = normalizar(S.yo); // el turno pertenece a la mesa, no al personaje
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
   guardar(LS.pers, l); guardar(LS.ult, p.id);
@@ -405,7 +524,12 @@ function persistirLocal() {
 async function cambiar(parcial) {
   Object.assign(S.yo, parcial);
   persistirLocal();
-  try { await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true }); } catch (err) { errorJugador(err, "guardar tu ficha"); }
+  try {
+    const { actualizado, ...datos } = datosPublicos();
+    await setDoc(refJug(S.yo.id), { ...limpiar(datos), actualizado: serverTimestamp() }, { merge: true });
+  } catch (err) {
+    errorJugador(err, "guardar tu ficha");
+  }
 }
 
 /* ---------- Hoja del personaje ---------- */
@@ -472,16 +596,22 @@ $("#cHoja").addEventListener("change", (e) => {
     const [campo, sub] = t.dataset.h.split(".");
     const valor = t.type === "number" ? ent(t.value, 0) : t.value.trim();
     if (campo === "nombre") { // nombre único en la mesa
-      const msg = !valor ? "Este nombre no puede quedar vacío." : choqueNombre({ ...y, [campo]: valor }, S.jugadores, S.monstruos);
-      if (msg) { t.value = y[campo] ?? ""; return aviso(msg); }
+      const msg = !valor ? "Este nombre no puede quedar vacío." : choqueNombre({ ...y, nombre: valor }, S.jugadores, S.monstruos);
+      if (msg) { t.value = y.nombre ?? ""; return aviso(msg); }
+      cambiar({ nombre: valor });
+      setDoc(refFicha(y.id), { tipo: "jugador", nombre: valor }, { merge: true })
+        .catch((err) => console.error("[Jugador] Error al actualizar el nombre en la ficha:", err));
+    } else if (sub) {
+      const val = campo === "attr" ? rango(valor, 1, 30) : Math.max(0, valor);
+      const nuevoSub = { ...y[campo], [sub]: val };
+      const extra = campo === "attr" ? { mod: modDe(nuevoSub.des), intel: nuevoSub.int } : {};
+      cambiar({ [campo]: nuevoSub, ...extra });
+    } else if (campo === "vidaMax") {
+      const vidaMax = Math.max(1, valor);
+      cambiar({ vidaMax, vida: Math.min(y.vida, vidaMax) });
+    } else {
+      cambiar({ [campo]: valor });
     }
-    if (sub) cambiar({ [campo]: { ...y[campo], [sub]: valor } });
-    else if (campo === "nombre") {
-      cambiar({ nombre: valor || y.nombre });
-      updateDoc(refFicha(y.id), { nombre: y.nombre }).catch(() => {});
-    } else cambiar({ [campo]: valor });
-    if (campo === "vidaMax") cambiar({ vida: Math.min(y.vida, y.vidaMax) });
-    if (campo === "attr") cambiar({ mod: modDe(y.attr.des), intel: y.attr.int });
   } else return;
   pintarHoja();
 });
@@ -653,7 +783,7 @@ function pintarMesa() {
   const clave = (j) => [j.rol === "dm" ? 1 : 0, j.d20 === 20 ? 1 : 0, j.iniciativa ?? -1, j.d20 ?? 0];
   const comparar = (a, b) => {
     const x = clave(a), y = clave(b), i = x.findIndex((v, k) => v !== y[k]);
-    return i < 0 ? String(a.nombre).localeCompare(b.nombre) : y[i] - x[i];
+    return i < 0 ? String(a.nombre ?? "").localeCompare(String(b.nombre ?? "")) : y[i] - x[i];
   };
   const cria = S.monstruos.filter((m) => dm || m.visible).map((m) => ({ ...m, rol: "criatura" }));
   const arr = [...S.jugadores, ...cria].sort(comparar);
@@ -666,11 +796,13 @@ function pintarMesa() {
     const mio = j.id === S.yo?.id ? " mio" : "";
     if (j.rol === "dm") return `<li class="jug${mio}"><span class="ini">DM</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Director de juego</small></div></li>`;
     if (j.rol === "criatura") return `<li class="jug cria${j.visible ? "" : " oculto"}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}</small>${critico(j)}</div>${dm ? `<span class="pv"><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
-    const pct = rango((j.vida / j.vidaMax) * 100, 0, 100);
+    const vidaMax = Math.max(1, ent(j.vidaMax, 10));
+    const vida = rango(ent(j.vida, vidaMax), 0, vidaMax);
+    const pct = rango((vida / vidaMax) * 100, 0, 100);
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
     return `<li class="jug${mio}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong>
-      <small>${esc([j.jugador && `Jugador: ${j.jugador}`, j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Velocidad ${esc(j.vel ?? "–")} pies</small>` : ""}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
-      <span class="pv">${j.vida}/${j.vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Velocidad ${esc(j.vel ?? "–")} pies</small>` : ""}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <span class="pv">${vida}/${vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
 
@@ -836,7 +968,7 @@ const refFicha = (id) => doc(db, "mesas", S.codigo, "fichas", id);
 async function crearFicha() {
   try {
     const s = await getDoc(refFicha(S.yo.id));
-    if (s.exists()) await updateDoc(refFicha(S.yo.id), { nombre: S.yo.nombre });
+    if (s.exists()) await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre }, { merge: true });
     else await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre, x: azar(6), y: 0 });
   } catch (err) { errorJugador(err, "colocar tu ficha en el mapa"); }
 }

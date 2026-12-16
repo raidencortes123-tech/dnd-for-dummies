@@ -237,6 +237,7 @@ abbr{text-decoration:none}
 
 .pj-fila{display:flex;gap:.5rem;align-items:center}
 .pj-fila .pj{flex:1;width:auto;min-width:0}
+.pj-fila .pj strong,.pj-fila .pj span{overflow-wrap:anywhere}
 .pj-borrar{flex:none}
 #dlgBorrar h2{font-size:1.25rem}
 .flujo{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
