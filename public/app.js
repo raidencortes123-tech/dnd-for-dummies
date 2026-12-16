@@ -26,11 +26,20 @@ const rid = () => Math.random().toString(36).slice(2, 10);
 const normCodigo = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
 const codigoAzar = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from({ length: 5 }, () => a[azar(a.length)]).join(""); };
 
+// Sin negativos: bloquea "-", "+", "e" y corrige al salir del campo
+document.addEventListener("keydown", (e) => { if (e.target.type === "number" && ["-", "+", "e", "E"].includes(e.key)) e.preventDefault(); });
+document.addEventListener("change", (e) => {
+  const t = e.target; if (t.type !== "number") return;
+  const min = t.min === "" ? 0 : +t.min;
+  if (t.value === "" || +t.value < min) t.value = min; else if (t.max !== "" && +t.value > +t.max) t.value = t.max;
+}, true);
+
 const LS = { pers: "dnd_personajes", ult: "dnd_ultimo" };
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 
-const S = { codigo: null, mesa: null, yo: null, unsubs: [], dado: 20, cargado: false, escenaUrl: "", monstruos: [] };
+const S = { codigo: null, mesa: null, yo: null, unsubs: [], dado: 20, cargado: false, escenaUrl: "", monstruos: [], fichas: [], jugadores: [], filas: 11, arrastre: false };
+const RETRASO = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1000;
 const refJug = (id) => doc(db, "mesas", S.codigo, "jugadores", id);
 
 function vista(n) {
@@ -63,7 +72,7 @@ $("#fCrear").addEventListener("submit", async (e) => {
     await setDoc(doc(db, "mesas", codigo), { nombre, modo: "dm-humano", creada: serverTimestamp() });
     S.codigo = codigo; S.mesa = { nombre, modo: "dm-humano" };
     history.replaceState(null, "", `?mesa=${codigo}`);
-    pintarEntrada();
+    pintarEntrada(); abrirDlg("dm");
   } catch (err) { errorRed(err); }
 });
 
@@ -108,6 +117,7 @@ function abrirDlg(rol) {
   rolNuevo = rol;
   const f = $("#fPj"); f.reset(); f.dataset.rol = rol;
   $("#dlgTit").textContent = rol === "dm" ? "Entrar como DM" : "Crea tu personaje";
+  if (rol === "dm") f.elements.nombre.value = leer(LS.pers, []).find((p) => p.rol === "dm")?.nombre ?? "";
   $("#dlg").showModal();
 }
 $("#bNuevoPj").onclick = () => abrirDlg("jugador");
@@ -119,41 +129,47 @@ $("#fPj").addEventListener("submit", (e) => {
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
   $("#dlg").close();
   entrar({
-    id: rid(), rol: rolNuevo, nombre: f.get("nombre").trim(),
+    id: dm ? (leer(LS.pers, []).find((p) => p.rol === "dm")?.id ?? rid()) : rid(), rol: rolNuevo, nombre: f.get("nombre").trim(),
     clase: dm ? "" : f.get("clase").trim(), vidaMax,
     vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
-    mod: dm ? 0 : ent(f.get("mod"), 0),
+    mod: dm ? 0 : Math.max(0, ent(f.get("mod"), 0)),
+    inspiracion: dm ? 0 : Math.max(0, ent(f.get("insp"), 0)),
     nota: dm ? "" : f.get("nota").trim()
   });
 });
 
 async function entrar(p) {
-  S.yo = { ...p, iniciativa: null };
+  S.yo = { ...p, iniciativa: null, mod: Math.max(0, ent(p.mod, 0)), inspiracion: Math.max(0, ent(p.inspiracion, 0)) };
   persistirLocal();
   try {
     await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
   } catch (err) { return errorRed(err); }
+  if (S.yo.rol !== "dm") crearFicha();
   $("#mNombre").textContent = S.mesa.nombre;
   $("#mCodigo").textContent = S.codigo;
   $("#cHoja").hidden = S.yo.rol === "dm";
   $("#cDm").hidden = S.yo.rol !== "dm";
-  S.escenaUrl = ""; S.monstruos = [];
-  $("#mapa").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
-  $("#res").textContent = "–"; $("#res").className = "resultado";
+  S.escenaUrl = ""; S.monstruos = []; S.fichas = [];
+  $("#tablero").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
+  $("#dNum").textContent = "–"; $("#res").className = "resultado"; $("#d3").className = "dado3d";
   pintarHoja(); syncModo();
   S.cargado = false;
   S.unsubs = [
     onSnapshot(collection(db, "mesas", S.codigo, "jugadores"), pintarJugadores, errorRed),
     onSnapshot(query(collection(db, "mesas", S.codigo, "tiradas"), orderBy("ts", "desc"), limit(40)), pintarHistorial, errorRed),
     onSnapshot(doc(db, "mesas", S.codigo), pintarEscena, errorRed),
+    onSnapshot(collection(db, "mesas", S.codigo, "fichas"), (snap) => {
+      S.fichas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!S.arrastre) pintarFichas();
+    }, errorRed),
     onSnapshot(query(collection(db, "mesas", S.codigo, "monstruos"), orderBy("orden")), pintarEnemigos, errorRed)
   ];
   vista("mesa");
 }
 
 function datosPublicos() {
-  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota = "" } = S.yo;
-  return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota, actualizado: serverTimestamp() };
+  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota = "", inspiracion = 0 } = S.yo;
+  return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota, inspiracion, actualizado: serverTimestamp() };
 }
 function persistirLocal() {
   const { iniciativa, ...p } = S.yo;
@@ -172,7 +188,8 @@ function pintarHoja() {
   const y = S.yo;
   $("#hNombre").value = y.nombre; $("#hClase").value = y.clase;
   $("#hMax").value = y.vidaMax; $("#hMod").value = y.mod;
-  $("#hIniIn").value = y.iniciativa ?? "";
+  $("#hIni").textContent = y.iniciativa ?? "–";
+  $("#hInsp").textContent = y.inspiracion ?? 0; $("#bInsp").disabled = !(y.inspiracion > 0);
   $("#hNota").value = y.nota ?? "";
   $("#hVida").textContent = `${y.vida} / ${y.vidaMax}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
@@ -185,15 +202,17 @@ const cantidad = () => Math.max(1, ent($("#hCant").value, 1));
 $$("[data-hp]").forEach((b) => { b.onclick = () => ajustarVida(+b.dataset.hp); });
 $("#bDano").onclick = () => ajustarVida(-cantidad());
 $("#bCura").onclick = () => ajustarVida(cantidad());
-$("#hNombre").onchange = (e) => { cambiar({ nombre: e.target.value.trim() || S.yo.nombre }); pintarHoja(); };
+$("#hNombre").onchange = (e) => {
+  cambiar({ nombre: e.target.value.trim() || S.yo.nombre }); pintarHoja();
+  updateDoc(refFicha(S.yo.id), { nombre: S.yo.nombre }).catch(() => {});
+};
 $("#hClase").onchange = (e) => cambiar({ clase: e.target.value.trim() });
 $("#hMax").onchange = (e) => {
   const vidaMax = Math.max(1, ent(e.target.value, S.yo.vidaMax));
   cambiar({ vidaMax, vida: Math.min(S.yo.vida, vidaMax) }); pintarHoja();
 };
-$("#hMod").onchange = (e) => cambiar({ mod: ent(e.target.value, 0) });
+$("#hMod").onchange = (e) => cambiar({ mod: Math.max(0, ent(e.target.value, 0)) });
 $("#hNota").onchange = (e) => cambiar({ nota: e.target.value.trim() });
-$("#hIniIn").onchange = (e) => cambiar({ iniciativa: e.target.value === "" ? null : ent(e.target.value, null) });
 
 /* ---------- Dados ---------- */
 function syncModo() {
@@ -209,39 +228,61 @@ $("#dados").addEventListener("click", (e) => {
 });
 $("#dN").oninput = syncModo;
 
+function mostrarDado(total, crit, d) {
+  const el = $("#res"), die = $("#d3"), num = $("#dNum");
+  clearInterval(mostrarDado.t);
+  el.className = "resultado"; die.className = "dado3d";
+  void die.offsetWidth;
+  if (RETRASO) { die.classList.add("rueda"); mostrarDado.t = setInterval(() => { num.textContent = azar(d) + 1; }, 70); }
+  setTimeout(() => {
+    clearInterval(mostrarDado.t);
+    num.textContent = total; die.classList.remove("rueda"); die.classList.add("fin");
+    if (crit) el.classList.add(crit);
+  }, RETRASO);
+}
+
 function tirar({ d, n, mod, modo, texto }) {
+  mod = Math.max(0, mod);
   const r = () => azar(d) + 1;
   const adv = d === 20 && n === 1 && modo !== "normal";
   let dados, usado;
   if (adv) { dados = [r(), r()]; usado = modo === "ventaja" ? Math.max(...dados) : Math.min(...dados); }
   else { dados = Array.from({ length: n }, r); usado = dados.reduce((a, b) => a + b, 0); }
-  const total = usado + mod;
+  const total = Math.max(0, usado + mod);
   const crit = d === 20 && n === 1 ? (usado === 20 ? "nat20" : usado === 1 ? "nat1" : "") : "";
   const detalle = `[${dados.join(", ")}]${adv ? " " + modo : ""}${mod ? " " + modTxt(mod) : ""}`;
   const res = { total, crit };
-  addDoc(collection(db, "mesas", S.codigo, "tiradas"), {
+  setTimeout(() => addDoc(collection(db, "mesas", S.codigo, "tiradas"), {
     autor: S.yo.nombre, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit, ts: serverTimestamp()
-  }).catch(errorRed);
-  const el = $("#res");
-  el.textContent = total; el.className = "resultado";
-  void el.offsetWidth;
-  el.classList.add("sale"); if (crit) el.classList.add(crit);
+  }).catch(errorRed), RETRASO);
+  mostrarDado(total, crit, d);
   return res;
 }
 
+$$("[data-insp]").forEach((b) => { b.onclick = () => { cambiar({ inspiracion: Math.max(0, (S.yo.inspiracion || 0) + +b.dataset.insp) }); pintarHoja(); }; });
+$("#bInsp").onclick = () => {
+  if (!(S.yo.inspiracion > 0)) return;
+  cambiar({ inspiracion: S.yo.inspiracion - 1 }); pintarHoja();
+  tirar({ d: 20, n: 1, mod: 0, modo: "ventaja", texto: "Inspiración (1d20 con ventaja)" });
+};
 $("#bTirar").onclick = () => {
   const n = rango(ent($("#dN").value, 1), 1, 20);
-  tirar({ d: S.dado, n, mod: ent($("#dMod").value, 0), modo: $("input[name=modo]:checked").value });
+  tirar({ d: S.dado, n, mod: Math.max(0, ent($("#dMod").value, 0)), modo: $("input[name=modo]:checked").value });
 };
 $("#bIni").onclick = () => {
   const r = tirar({ d: 20, n: 1, mod: S.yo.mod, modo: "normal", texto: `Iniciativa (1d20${modTxt(S.yo.mod)})` });
-  cambiar({ iniciativa: r.total }); pintarHoja();
+  setTimeout(() => { cambiar({ iniciativa: r.total }); pintarHoja(); }, RETRASO);
 };
 
 /* ---------- Tiempo real: jugadores e historial ---------- */
 function pintarJugadores(snap) {
   const orden = (j) => (j.rol === "dm" ? Infinity : j.iniciativa ?? -Infinity);
   const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => orden(b) - orden(a) || String(a.nombre).localeCompare(b.nombre));
+  S.jugadores = arr;
+  const yoDoc = arr.find((j) => j.id === S.yo?.id);
+  if (yoDoc && S.yo.rol !== "dm" && (yoDoc.inspiracion || 0) !== (S.yo.inspiracion || 0)) {
+    S.yo.inspiracion = yoDoc.inspiracion || 0; persistirLocal(); pintarHoja();
+  }
   $("#jugadores").innerHTML = arr.length ? arr.map((j) => {
     const mio = j.id === S.yo?.id ? " mio" : "";
     if (j.rol === "dm") return `<li class="jug${mio}"><span class="ini">DM</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Director de juego</small></div></li>`;
@@ -249,7 +290,7 @@ function pintarJugadores(snap) {
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
     return `<li class="jug${mio}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong>
       <small>${esc(j.clase || "")}</small>${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
-      <span class="pv">${j.vida}/${j.vidaMax}</span></li>`;
+      <span class="pv">${j.vida}/${j.vidaMax}<small>Inspiración ${j.inspiracion || 0}</small>${S.yo?.rol === "dm" ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
 
@@ -265,13 +306,50 @@ function pintarHistorial(snap) {
 }
 
 /* ---------- Escena (mapa) y enemigos ---------- */
-const cuadricula = '<defs><pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#fff" stroke-opacity=".12"/></pattern></defs><rect width="800" height="560" fill="url(#g)"/>';
-const mapaSvg = (fondo, cuerpo) => "data:image/svg+xml," + encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560"><rect width="800" height="560" fill="${fondo}"/>${cuerpo}${cuadricula}</svg>`);
+const COLS = 16;
+const svgMapa = (defs, cuerpo) => "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="550" viewBox="0 0 800 550"><defs>${defs}<radialGradient id="l"><stop offset="0" stop-color="#ffb04a" stop-opacity=".55"/><stop offset="1" stop-color="#ffb04a" stop-opacity="0"/></radialGradient></defs>${cuerpo}</svg>`);
+const luz = (pts, r = 90) => pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#l)"/>`).join("");
+
+const MAPA_CALABOZO = svgMapa(
+  '<pattern id="p" width="25" height="25" patternUnits="userSpaceOnUse"><rect width="25" height="25" fill="#2b2838"/><path d="M0 0H25V25" fill="none" stroke="#1c1a26" stroke-width="1.5"/><circle cx="8" cy="9" r="1.5" fill="#3d394d"/></pattern>' +
+  '<g id="s"><rect x="50" y="50" width="250" height="200"/><rect x="500" y="50" width="250" height="200"/><rect x="275" y="300" width="250" height="200"/><rect x="150" y="250" width="50" height="100"/><rect x="150" y="300" width="125" height="50"/><rect x="600" y="250" width="50" height="100"/><rect x="525" y="300" width="125" height="50"/><rect x="300" y="125" width="200" height="50"/></g>',
+  '<rect width="800" height="550" fill="#0b0a12"/><use href="#s" fill="#07060c" stroke="#07060c" stroke-width="16"/><use href="#s" fill="url(#p)"/>' +
+  '<rect x="80" y="80" width="50" height="32" fill="#7a5230" stroke="#e0bf74" stroke-width="2"/><path d="M80 94H130" stroke="#e0bf74" stroke-width="2"/>' +
+  '<rect x="560" y="100" width="130" height="60" rx="8" fill="#4a4658" stroke="#9a96aa" stroke-width="3"/>' +
+  '<g fill="#5a566a" stroke="#1c1a26" stroke-width="3"><circle cx="325" cy="350" r="16"/><circle cx="475" cy="350" r="16"/><circle cx="325" cy="450" r="16"/><circle cx="475" cy="450" r="16"/></g>' +
+  '<ellipse cx="400" cy="400" rx="50" ry="30" fill="#0e2a3a" stroke="#1d5a78" stroke-width="3"/>' +
+  '<g fill="#8a5a2b" stroke="#3a2412"><rect x="294" y="127" width="8" height="46"/><rect x="498" y="127" width="8" height="46"/><rect x="152" y="246" width="46" height="8"/><rect x="602" y="246" width="46" height="8"/></g>' +
+  luz([[62, 62], [288, 238], [512, 62], [738, 238], [287, 488], [513, 488]]));
+
+const rioD = "M-10 120C150 160 250 60 420 140S700 240 810 170", caminoD = "M-10 400C200 340 330 470 520 380S720 300 810 330";
+const arbol = ([x, y]) => `<circle cx="${x + 7}" cy="${y + 9}" r="40" fill="#07140b" opacity=".5"/><circle cx="${x}" cy="${y}" r="40" fill="url(#a)"/><circle cx="${x - 8}" cy="${y - 8}" r="20" fill="#5bbd74" opacity=".35"/>`;
+const MAPA_BOSQUE = svgMapa(
+  '<pattern id="h" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#1d3b24"/><path d="M3 12l1-5M10 6l1-4M13 14l1-4" stroke="#2c5a34" stroke-width="1.2"/></pattern><radialGradient id="a"><stop offset="0" stop-color="#4aa862"/><stop offset="1" stop-color="#15461f"/></radialGradient>',
+  `<rect width="800" height="550" fill="url(#h)"/><path d="${rioD}" fill="none" stroke="#173f55" stroke-width="64"/><path d="${rioD}" fill="none" stroke="#2a7396" stroke-width="50"/>` +
+  `<path d="${caminoD}" fill="none" stroke="#5a4630" stroke-width="64"/><path d="${caminoD}" fill="none" stroke="#8a6d46" stroke-width="50"/><path d="${caminoD}" fill="none" stroke="#a3875c" stroke-width="3" stroke-dasharray="2 14"/>` +
+  '<g fill="#6b6b75" stroke="#2a2a32" stroke-width="2"><ellipse cx="250" cy="170" rx="16" ry="11"/><ellipse cx="520" cy="270" rx="12" ry="9"/><ellipse cx="90" cy="440" rx="14" ry="10"/></g>' +
+  [[70, 300], [150, 480], [60, 60], [230, 250], [290, 510], [400, 290], [470, 515], [560, 490], [660, 460], [740, 60], [620, 30], [160, 30], [750, 510], [560, 270], [700, 280]].map(arbol).join("") +
+  '<circle cx="610" cy="470" r="16" fill="#3a2614"/><circle cx="610" cy="470" r="9" fill="#ff9a3a"/>' + luz([[610, 470]], 110));
+
+const mesaRedonda = ([x, y]) => `<circle cx="${x}" cy="${y}" r="38" fill="#7a5230" stroke="#2a1a0e" stroke-width="3"/>` +
+  [[-54, 0], [54, 0], [0, -54], [0, 54]].map(([a, b]) => `<circle cx="${x + a}" cy="${y + b}" r="12" fill="#5a3b22" stroke="#2a1a0e" stroke-width="2"/>`).join("");
+const MAPA_TABERNA = svgMapa(
+  '<pattern id="t" width="50" height="25" patternUnits="userSpaceOnUse"><rect width="50" height="25" fill="#5a3b22" stroke="#3a2414" stroke-width="2"/></pattern>',
+  '<rect width="800" height="550" fill="#1a110a"/><rect x="50" y="50" width="700" height="450" fill="url(#t)" stroke="#2a1a0e" stroke-width="16"/>' +
+  '<rect x="300" y="200" width="200" height="150" rx="6" fill="#6a2a2a" stroke="#e0bf74" stroke-width="3" opacity=".9"/>' +
+  '<g fill="#7a5230" stroke="#2a1a0e" stroke-width="3"><rect x="100" y="60" width="350" height="50"/><rect x="100" y="110" width="50" height="150"/></g>' +
+  '<g fill="#6b4a2a" stroke="#2a1a0e" stroke-width="3"><circle cx="500" cy="85" r="22"/><circle cx="550" cy="85" r="22"/><circle cx="600" cy="85" r="22"/></g>' +
+  '<rect x="650" y="55" width="90" height="60" fill="#3a3a44" stroke="#111" stroke-width="3"/><rect x="665" y="75" width="60" height="35" fill="#ff8a2a"/>' +
+  '<rect x="700" y="390" width="50" height="110" fill="#6b4a2a" stroke="#2a1a0e" stroke-width="2"/><path d="M700 415H750M700 440H750M700 465H750" stroke="#2a1a0e" stroke-width="3"/>' +
+  [[190, 330], [190, 430], [620, 300], [620, 420], [400, 440]].map(mesaRedonda).join("") +
+  '<rect x="360" y="492" width="80" height="16" fill="#8a5a2b" stroke="#2a1a0e" stroke-width="2"/>' +
+  luz([[695, 110]], 150) + luz([[190, 330], [620, 300], [400, 200]], 110));
+
 const PRESETS = [
-  { nombre: "Calabozo", url: mapaSvg("#171521", '<path d="M200 240V400H280M600 240V400H520M320 160H480" fill="none" stroke="#2d2a3d" stroke-width="40"/><g fill="#2d2a3d" stroke="#b88a4a" stroke-width="3"><rect x="80" y="80" width="240" height="160"/><rect x="480" y="80" width="240" height="160"/><rect x="280" y="320" width="240" height="160"/></g>') },
-  { nombre: "Bosque", url: mapaSvg("#12241a", '<path d="M0 300C200 200 400 420 800 280" fill="none" stroke="#6b5535" stroke-width="50"/><g fill="#1f5a33" stroke="#0c1a12" stroke-width="3"><circle cx="120" cy="120" r="55"/><circle cx="330" cy="90" r="45"/><circle cx="620" cy="130" r="60"/><circle cx="200" cy="470" r="60"/><circle cx="470" cy="480" r="50"/><circle cx="700" cy="440" r="55"/></g>') },
-  { nombre: "Taberna", url: mapaSvg("#2a1c12", '<rect x="60" y="60" width="680" height="440" fill="#3d2a1a" stroke="#b88a4a" stroke-width="6"/><rect x="100" y="90" width="300" height="50" fill="#6b4a2a"/><g fill="#6b4a2a" stroke="#b88a4a" stroke-width="2"><circle cx="220" cy="300" r="45"/><circle cx="420" cy="380" r="45"/><circle cx="600" cy="250" r="45"/><circle cx="600" cy="420" r="45"/></g>') }
+  { nombre: "Calabozo", url: MAPA_CALABOZO },
+  { nombre: "Bosque", url: MAPA_BOSQUE },
+  { nombre: "Taberna", url: MAPA_TABERNA }
 ];
 const urlSegura = (u) => /^https:\/\/\S+$/i.test(u) || /^data:image\/(svg\+xml|png|jpe?g|webp|gif)[,;]/i.test(u);
 $("#presets").innerHTML = PRESETS.map((p, i) => `<button class="btn sec mini" data-i="${i}">${esc(p.nombre)}</button>`).join("");
@@ -292,8 +370,14 @@ $("#bMapa").onclick = () => {
   publicarEscena(u, $("#mTitulo").value.trim());
 };
 $("#bSinMapa").onclick = () => publicarEscena(null, "");
+$("#mapa").onload = () => {
+  const m = $("#mapa");
+  S.filas = m.naturalWidth ? Math.max(1, Math.round(COLS * m.naturalHeight / m.naturalWidth)) : 11;
+  $("#fichas").style.setProperty("--fh", 100 / S.filas + "%");
+  pintarFichas();
+};
 $("#mapa").onerror = () => {
-  $("#mapa").hidden = true; $("#escVacio").hidden = false;
+  $("#tablero").hidden = true; $("#escVacio").hidden = false;
   $("#escVacio").textContent = "No se pudo cargar la imagen. Revisa que el enlace sea directo a una imagen y que el sitio permita mostrarla.";
 };
 
@@ -305,13 +389,14 @@ function pintarEscena(snap) {
   const img = $("#mapa");
   $("#escTitulo").textContent = ok && e.titulo ? e.titulo : "Escena";
   $("#escVacio").textContent = "Todavía no hay mapa en la escena.";
-  $("#escVacio").hidden = ok; img.hidden = !ok;
+  $("#escVacio").hidden = ok; $("#tablero").hidden = !ok;
   if (ok) img.src = e.url; else img.removeAttribute("src");
 }
 
 const estadoEn = (pct) => pct <= 0 ? "Derrotado" : pct <= 30 ? "Muy malherido" : pct <= 60 ? "Malherido" : pct < 100 ? "Herido" : "Ileso";
 function pintarEnemigos(snap) {
   S.monstruos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  if (!S.arrastre) pintarFichas();
   const dm = S.yo?.rol === "dm";
   const lista = dm ? S.monstruos : S.monstruos.filter((m) => m.visible);
   $("#enemigos").innerHTML = lista.length ? lista.map((m) => {
@@ -336,7 +421,7 @@ $("#enemigos").addEventListener("click", async (e) => {
   try {
     if (b.dataset.acc === "hp") await updateDoc(ref, { hp: rango(m.hp + +b.dataset.d, 0, m.hpMax) });
     else if (b.dataset.acc === "vis") await updateDoc(ref, { visible: !m.visible });
-    else await deleteDoc(ref);
+    else { await deleteDoc(ref); await deleteDoc(refFicha(m.id)); }
   } catch (err) { errorRed(err); }
 });
 
@@ -345,12 +430,68 @@ $("#fMon").addEventListener("submit", async (e) => {
   const f = new FormData(e.target), nombre = f.get("nombre").trim();
   const cant = rango(ent(f.get("cant"), 1), 1, 20), hp = Math.max(1, ent(f.get("hp"), 1)), base = Date.now();
   try {
-    await Promise.all(Array.from({ length: cant }, (_, i) => addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
-      nombre: cant > 1 ? `${nombre} ${i + 1}` : nombre, hp, hpMax: hp, ca: ent(f.get("ca"), 10),
+    const n0 = S.monstruos.length;
+    await Promise.all(Array.from({ length: cant }, async (_, i) => {
+      const nom = cant > 1 ? `${nombre} ${i + 1}` : nombre;
+      const r = await addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
+      nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)),
       nota: f.get("nota").trim(), visible: true, orden: base + i
-    })));
+      });
+      const n = n0 + i;
+      await setDoc(refFicha(r.id), { tipo: "enemigo", nombre: nom, x: n % COLS, y: Math.max(0, S.filas - 1 - Math.floor(n / COLS)) });
+    }));
     e.target.reset(); aviso(cant > 1 ? `${cant} enemigos agregados.` : "Enemigo agregado.");
   } catch (err) { errorRed(err); }
+});
+
+/* ---------- Fichas (tokens) ---------- */
+const iniciales = (n) => String(n).trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const refFicha = (id) => doc(db, "mesas", S.codigo, "fichas", id);
+async function crearFicha() {
+  try {
+    const s = await getDoc(refFicha(S.yo.id));
+    if (s.exists()) await updateDoc(refFicha(S.yo.id), { nombre: S.yo.nombre });
+    else await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre, x: azar(6), y: 0 });
+  } catch (err) { errorRed(err); }
+}
+function pintarFichas() {
+  const dm = S.yo?.rol === "dm";
+  const lista = S.fichas.filter((f) => f.tipo === "jugador" || S.monstruos.some((m) => m.id === f.id && (dm || m.visible)));
+  $("#fichas").innerHTML = lista.map((f) => {
+    const m = S.monstruos.find((x) => x.id === f.id), mia = f.id === S.yo?.id, mov = dm || mia;
+    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre)}"
+      style="left:${((rango(f.x, 0, COLS - 1) + .5) * 100) / COLS}%;top:${((rango(f.y, 0, S.filas - 1) + .5) * 100) / S.filas}%">${esc(iniciales(f.nombre))}</div>`;
+  }).join("");
+}
+let arr = null;
+$("#fichas").addEventListener("pointerdown", (e) => {
+  const el = e.target.closest(".ficha.mov"); if (!el) return;
+  arr = { el, id: el.dataset.id }; S.arrastre = true;
+  el.setPointerCapture(e.pointerId); el.classList.add("arr");
+});
+$("#fichas").addEventListener("pointermove", (e) => {
+  if (!arr) return;
+  const r = $("#fichas").getBoundingClientRect();
+  arr.el.style.left = rango(((e.clientX - r.left) / r.width) * 100, 0, 100) + "%";
+  arr.el.style.top = rango(((e.clientY - r.top) / r.height) * 100, 0, 100) + "%";
+});
+async function soltar(e) {
+  if (!arr) return;
+  const r = $("#fichas").getBoundingClientRect(), id = arr.id;
+  arr = null; S.arrastre = false;
+  const x = rango(Math.floor(((e.clientX - r.left) / r.width) * COLS), 0, COLS - 1);
+  const y = rango(Math.floor(((e.clientY - r.top) / r.height) * S.filas), 0, S.filas - 1);
+  const f = S.fichas.find((k) => k.id === id); if (f) { f.x = x; f.y = y; }
+  pintarFichas();
+  try { await updateDoc(refFicha(id), { x, y }); } catch (err) { errorRed(err); }
+}
+$("#fichas").addEventListener("pointerup", soltar);
+$("#fichas").addEventListener("pointercancel", soltar);
+
+$("#jugadores").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-ins]"), j = b && S.jugadores.find((x) => x.id === b.dataset.ins);
+  if (!j || S.yo?.rol !== "dm") return;
+  try { await updateDoc(refJug(j.id), { inspiracion: (j.inspiracion || 0) + 1 }); aviso(`Inspiración otorgada a ${j.nombre}.`); } catch (err) { errorRed(err); }
 });
 
 /* ---------- Compartir ---------- */
@@ -372,7 +513,7 @@ $("#bFb").onclick = () => window.open(
 
 $("#bSalir").onclick = async () => {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
-  try { await deleteDoc(refJug(S.yo.id)); } catch { /* sin conexión */ }
+  try { await deleteDoc(refJug(S.yo.id)); await deleteDoc(refFicha(S.yo.id)); } catch { /* sin conexión */ }
   S.yo = null;
   history.replaceState(null, "", location.pathname);
   vista("inicio");

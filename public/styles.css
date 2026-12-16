@@ -125,7 +125,6 @@ form[data-rol="dm"] .solo-pj{display:none}
 
 h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
 .ancha{grid-column:1/-1}
-#mapa{display:block;max-width:100%;max-height:70vh;margin:.6rem auto 0;object-fit:contain;background:#0c1124;border:2px solid var(--bronce);border-radius:var(--r)}
 .dm-cols{display:grid;gap:1.2rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 .presets{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.8rem}
 .mon{padding:.6rem .7rem;border:1px solid var(--borde);border-radius:12px;background:#0c1124}
@@ -136,6 +135,39 @@ h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
 .mini{min-height:36px;padding:.2rem .65rem;font-size:.95rem}
 #enemigos{max-height:420px;overflow-y:auto}
 .jug .nota-j{font-style:italic}
+
+#mapa{display:block;width:auto;height:auto;max-width:100%;max-height:70vh}
+.tablero{position:relative;width:fit-content;max-width:100%;margin:.6rem auto 0;overflow:hidden;background:#0c1124;border:2px solid var(--bronce);border-radius:var(--r)}
+.fichas{position:absolute;inset:0;--fh:9.09%;background-image:linear-gradient(to right,#ffffff24 1px,transparent 1px),linear-gradient(#ffffff24 1px,transparent 1px);background-size:6.25% var(--fh)}
+.ficha{position:absolute;width:5.5%;aspect-ratio:1;transform:translate(-50%,-50%);display:grid;place-items:center;border:2px solid;border-radius:50%;
+  font:700 clamp(.5rem,1.7vw,.95rem) var(--serif);user-select:none;transition:left .2s,top .2s}
+.ficha.jugador{background:#2a3a7a;border-color:var(--oro);color:var(--perg)}
+.ficha.enemigo{background:#7a2a2a;border-color:#f0a090;color:#fff}
+.ficha.caido{opacity:.4;filter:grayscale(1)}
+.ficha.mia{box-shadow:0 0 0 3px var(--magia)}
+.ficha.mov{cursor:grab;touch-action:none}
+.ficha.arr{z-index:3;cursor:grabbing;transition:none}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.insp{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-bottom:1rem}
+.insp b{min-width:1.6rem;text-align:center;font:700 1.5rem var(--serif);color:var(--oro)}
+.jug .pv small{font-weight:400;white-space:nowrap}
+.jug .pv .btn{margin-top:.3rem}
+
+.resultado{perspective:700px;padding:1rem}
+.dado3d{position:relative;width:min(55vw,170px);aspect-ratio:1;display:grid;place-items:center}
+.dado3d svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.dado3d .c{fill:#1d2442;stroke:var(--oro);stroke-width:2.5;stroke-linejoin:round}
+.dado3d .t{fill:#2a2440;stroke:var(--magia);stroke-width:2;stroke-linejoin:round}
+.dado3d .l{fill:none;stroke:var(--oro);stroke-width:1.5;opacity:.8}
+#dNum{position:relative;margin-top:8%;font-size:clamp(2rem,9vw,3.2rem);text-shadow:0 2px 6px #000a}
+.dado3d.rueda{animation:rueda 1s ease-out}
+.dado3d.fin{animation:fin .45s ease-out}
+.resultado.nat20 .c{filter:drop-shadow(0 0 10px var(--oro))}
+.resultado.nat1 .c{stroke:var(--dano);filter:drop-shadow(0 0 10px var(--dano))}
+@keyframes rueda{0%{transform:translateY(0) rotate3d(1,1,0,0deg)}20%{transform:translateY(-70px) rotate3d(1,1,0,260deg) scale(1.1)}
+  45%{transform:translateY(0) rotate3d(1,.4,.6,430deg)}62%{transform:translateY(-30px) rotate3d(.6,1,0,560deg)}
+  80%{transform:translateY(0) rotate3d(1,1,0,660deg)}90%{transform:translateY(-8px) rotate3d(1,1,0,700deg)}100%{transform:translateY(0) rotate3d(1,1,0,720deg)}}
+@keyframes fin{0%{transform:scale(1.18)}100%{transform:none}}
 
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}

@@ -79,7 +79,7 @@
       <section class="tarjeta ancha" id="cEscena">
         <h2 id="escTitulo">Escena</h2>
         <p class="vacio" id="escVacio">Todavía no hay mapa en la escena.</p>
-        <img id="mapa" alt="Mapa de la escena actual" referrerpolicy="no-referrer" hidden>
+        <div class="tablero" id="tablero" hidden><img id="mapa" alt="Mapa de la escena actual" referrerpolicy="no-referrer"><div class="fichas" id="fichas"></div></div>
       </section>
 
       <section class="tarjeta ancha" id="cDm" hidden>
@@ -116,7 +116,7 @@
           <label>Nombre<input id="hNombre" maxlength="40"></label>
           <label>Clase y nivel<input id="hClase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
           <label>Vida máxima<input id="hMax" type="number" min="1" inputmode="numeric"></label>
-          <label>Mod. de iniciativa<input id="hMod" type="number" inputmode="numeric"></label>
+          <label>Mod. de iniciativa<input id="hMod" type="number" min="0" inputmode="numeric"></label>
         </div>
         <label>Nota o hechizos rápidos<textarea id="hNota" maxlength="200" rows="2" placeholder="Bola de fuego, Escudo, 3 espacios de nivel 3"></textarea></label>
         <div class="vida">
@@ -130,7 +130,14 @@
           <button class="btn dano" id="bDano">Daño</button>
           <button class="btn cura" id="bCura">Curar</button>
         </div>
-        <label>Iniciativa<input id="hIniIn" type="number" inputmode="numeric" placeholder="Sin tirar"></label>
+        <p class="pv-grande">Iniciativa <b id="hIni">–</b></p>
+        <div class="insp">
+          <span>Inspiración</span>
+          <button class="btn mini" data-insp="-1" aria-label="Quitar una carga de inspiración">−</button>
+          <b id="hInsp">0</b>
+          <button class="btn mini" data-insp="1" aria-label="Sumar una carga de inspiración">+</button>
+          <button class="btn" id="bInsp">Usar inspiración</button>
+        </div>
         <button class="btn primario" id="bIni">Tirar iniciativa (1d20 + mod)</button>
       </section>
 
@@ -146,7 +153,7 @@
         </div>
         <div class="campos">
           <label>Cantidad<input id="dN" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
-          <label>Modificador<input id="dMod" type="number" value="0" inputmode="numeric"></label>
+          <label>Modificador<input id="dMod" type="number" min="0" value="0" inputmode="numeric"></label>
         </div>
         <div class="modo" role="radiogroup" aria-label="Modo de tirada">
           <label><input type="radio" name="modo" value="normal" checked>Normal</label>
@@ -154,7 +161,7 @@
           <label><input type="radio" name="modo" value="desventaja">Desventaja</label>
         </div>
         <button class="btn primario" id="bTirar">Tirar</button>
-        <div class="resultado" id="res" aria-live="polite">–</div>
+        <div class="resultado" id="res" aria-live="polite"><div class="dado3d" id="d3"><svg viewBox="0 0 64 64" aria-hidden="true"><path class="c" d="M32 4 58 19v26L32 60 6 45V19z"/><path class="t" d="M32 15 47 41H17z"/><path class="l" d="M32 4v11M58 19 47 41M6 19l11 22M17 41 32 60M47 41 32 60"/></svg><b id="dNum">–</b></div></div>
       </section>
 
       <section class="tarjeta" id="cEnemigos">
@@ -178,7 +185,7 @@
 <dialog id="dlg">
   <form id="fPj" data-rol="jugador" autocomplete="off">
     <h2 id="dlgTit">Crea tu personaje</h2>
-    <p class="nota">Solo lo básico. Podrás editar todo después en tu hoja.</p>
+    <p class="nota solo-pj">Solo lo básico. Podrás editar todo después en tu hoja.</p>
     <label>Nombre<input name="nombre" required maxlength="40"></label>
     <div class="solo-pj">
       <label>Clase y nivel<input name="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
@@ -186,7 +193,8 @@
         <label>Vida actual<input name="vida" type="number" min="0" value="10" inputmode="numeric"></label>
         <label>Vida máxima<input name="vidaMax" type="number" min="1" value="10" inputmode="numeric"></label>
       </div>
-      <label>Mod. de iniciativa<input name="mod" type="number" value="0" inputmode="numeric"></label>
+      <label>Mod. de iniciativa<input name="mod" type="number" min="0" value="0" inputmode="numeric"></label>
+      <label>Inspiración (cargas)<input name="insp" type="number" min="0" value="0" inputmode="numeric"></label>
       <label>Nota o hechizos rápidos<textarea name="nota" maxlength="200" rows="2"></textarea></label>
     </div>
     <menu>
