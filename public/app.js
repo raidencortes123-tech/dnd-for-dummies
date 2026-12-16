@@ -34,7 +34,7 @@ document.addEventListener("change", (e) => {
   if (t.value === "" || +t.value < min) t.value = min; else if (t.max !== "" && +t.value > +t.max) t.value = t.max;
 }, true);
 
-const LS = { pers: "dnd_personajes", ult: "dnd_ultimo" };
+const LS = { pers: "dnd_personajes", ult: "dnd_ultimo", dm: "dnd_mesas_dm", entrada: "dnd_entradas" };
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 
@@ -58,9 +58,27 @@ function errorRed(err) {
     : "No se pudo conectar con la mesa. Revisa tu conexión e inténtalo de nuevo.");
 }
 
-/* ---------- Crear y unirse a una mesa ---------- */
+/* ---------- Sesión de DM: crear o retomar ---------- */
 $("#cCodigo").value = codigoAzar();
 $$(".codigo-in").forEach((i) => i.addEventListener("input", () => { i.value = normCodigo(i.value); }));
+
+// La clave solo separa la interfaz; no sustituye a las reglas de seguridad de Firestore.
+async function hashClave(codigo, clave) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${codigo}:${clave}`));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+const sesionDm = (codigo) => leer(LS.dm, {})[codigo];
+function guardarDm(codigo, datos) { guardar(LS.dm, { ...leer(LS.dm, {}), [codigo]: datos }); }
+
+function entrarComoDm() {
+  const d = sesionDm(S.codigo);
+  document.body.classList.remove("invitado");
+  $("#dmClave").textContent = d.clave;
+  return entrar({
+    id: d.id, rol: "dm", nombre: d.nombre, clase: "", vida: 10, vidaMax: 10,
+    mod: 0, inspiracion: 0, intel: 10, capacidades: "", nota: "", iniciativa: null
+  });
+}
 
 $("#fCrear").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -69,16 +87,38 @@ $("#fCrear").addEventListener("submit", async (e) => {
   if (codigo.length < 4) return aviso("El código necesita al menos 4 letras o números.");
   try {
     if ((await getDoc(doc(db, "mesas", codigo))).exists()) return aviso("Ese código ya está en uso. Prueba con otro.");
-    await setDoc(doc(db, "mesas", codigo), { nombre, modo: "dm-humano", creada: serverTimestamp() });
-    S.codigo = codigo; S.mesa = { nombre, modo: "dm-humano" };
+    const clave = codigoAzar();
+    const mesa = { nombre, modo: "dm-humano", dmHash: await hashClave(codigo, clave) };
+    await setDoc(doc(db, "mesas", codigo), { ...mesa, creada: serverTimestamp() });
+    S.codigo = codigo; S.mesa = mesa;
+    guardarDm(codigo, { id: rid(), nombre: $("#cDmNombre").value.trim() || "DM", clave });
     history.replaceState(null, "", `?mesa=${codigo}`);
-    pintarEntrada(); abrirDlg("dm");
+    await entrarComoDm();
   } catch (err) { errorRed(err); }
 });
 
+$("#fDm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const codigo = normCodigo($("#rCodigo").value), clave = normCodigo($("#rClave").value);
+  if (clave.length < 4) return aviso("La clave de DM necesita al menos 4 letras o números.");
+  try {
+    const s = await getDoc(doc(db, "mesas", codigo));
+    if (!s.exists()) return aviso(`No encontramos la mesa ${codigo}. Revisa el código.`);
+    const hash = await hashClave(codigo, clave), mesa = s.data();
+    // Las mesas creadas antes de esta versión no tienen clave: la primera que se escriba queda registrada.
+    if (!mesa.dmHash) await setDoc(doc(db, "mesas", codigo), { dmHash: hash }, { merge: true });
+    else if (mesa.dmHash !== hash) return aviso("La clave de DM no coincide.");
+    S.codigo = codigo; S.mesa = mesa;
+    guardarDm(codigo, { id: sesionDm(codigo)?.id ?? rid(), nombre: sesionDm(codigo)?.nombre ?? "DM", clave });
+    history.replaceState(null, "", `?mesa=${codigo}`);
+    await entrarComoDm();
+  } catch (err) { errorRed(err); }
+});
+
+/* ---------- Sesión de jugador: unirse ---------- */
 $("#fUnir").addEventListener("submit", (e) => { e.preventDefault(); abrirMesa($("#uCodigo").value); });
 
-async function abrirMesa(c) {
+async function abrirMesa(c, porEnlace = false) {
   const codigo = normCodigo(c);
   if (!codigo) return aviso("Escribe el código de la mesa.");
   try {
@@ -86,69 +126,129 @@ async function abrirMesa(c) {
     if (!s.exists()) { vista("inicio"); return aviso(`No encontramos la mesa ${codigo}. Revisa el código.`); }
     S.codigo = codigo; S.mesa = s.data();
     history.replaceState(null, "", `?mesa=${codigo}`);
+    // Solo el enlace devuelve al DM a su panel; el formulario de código es siempre de jugador.
+    if (porEnlace && sesionDm(codigo)) return await entrarComoDm();
+    document.body.classList.add("invitado");
     pintarEntrada(true);
   } catch (err) { vista("inicio"); errorRed(err); }
 }
 
-/* ---------- Elegir o crear personaje ---------- */
+/* ---------- Entrada del jugador: personaje y d20 ---------- */
+let elegido = null, tirandoEntrada = false;
+const personajes = () => leer(LS.pers, []).filter((p) => p.rol !== "dm");
+const claveEntrada = (id) => `${S.codigo}:${id}`;
+const entradaDe = (id) => leer(LS.entrada, {})[claveEntrada(id)];
+function guardarEntrada(id, valor) {
+  const t = leer(LS.entrada, {});
+  if (valor) t[claveEntrada(id)] = valor; else delete t[claveEntrada(id)];
+  guardar(LS.entrada, t);
+}
+
 function pintarEntrada(auto) {
   $("#eMesa").textContent = S.mesa.nombre;
   $("#eCodigo").textContent = S.codigo;
-  const ult = leer(LS.ult, null);
-  const lista = leer(LS.pers, []).sort((a, b) => (b.id === ult) - (a.id === ult));
+  const lista = personajes(), ult = leer(LS.ult, null);
+  lista.sort((a, b) => (b.id === ult) - (a.id === ult));
+  if (!lista.some((p) => p.id === elegido)) elegido = lista[0]?.id ?? null;
   $("#listaPj").innerHTML = lista.length
-    ? lista.map((p) => `<li><button class="pj" data-id="${esc(p.id)}"><strong>${esc(p.nombre)}</strong>
-        <span>${p.rol === "dm" ? "Director de juego (DM)" : `${esc(p.clase || "Sin clase")}. Vida ${p.vida}/${p.vidaMax}`}</span>
+    ? lista.map((p) => `<li><button class="pj" data-id="${esc(p.id)}" aria-pressed="${p.id === elegido}"><strong>${esc(p.nombre)}</strong>
+        <span>${esc(p.clase || "Sin clase")}. Vida ${esc(p.vida)}/${esc(p.vidaMax)}</span>
         ${p.id === ult ? "<em>Último usado en este navegador</em>" : ""}</button></li>`).join("")
     : `<li class="vacio">Aún no tienes personajes en este navegador. Crea uno rápido para entrar.</li>`;
+  pintarCajaD20();
   vista("entrada");
-  if (auto && !lista.length) abrirDlg("jugador");
+  if (auto && !lista.length) abrirDlg();
+}
+
+function pintarCajaD20() {
+  const v = elegido && entradaDe(elegido), p = personajes().find((x) => x.id === elegido);
+  $("#eDado").className = "dado3d";
+  $("#eRes").className = "resultado mini-dado" + (v?.crit ? " " + v.crit : "");
+  $("#eNum").textContent = v ? v.dado : "–";
+  $("#eTexto").textContent = v ? `Tu iniciativa: ${v.total} (${v.dado}${v.mod ? " + " + v.mod : ""})`
+    : p ? `Tira por ${p.nombre}.` : "Elige un personaje para tirar.";
+  $("#bTiraEntrada").disabled = !p || !!v;
+  $("#bEntrar").disabled = !v;
 }
 
 $("#listaPj").addEventListener("click", (e) => {
   const b = e.target.closest(".pj");
-  const p = b && leer(LS.pers, []).find((x) => x.id === b.dataset.id);
-  if (p) entrar(p);
+  if (!b || tirandoEntrada) return;
+  elegido = b.dataset.id;
+  $$(".pj").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  pintarCajaD20();
 });
-$("#bOtra").onclick = () => { history.replaceState(null, "", location.pathname); vista("inicio"); };
 
-let rolNuevo = "jugador";
-function abrirDlg(rol) {
-  rolNuevo = rol;
-  const f = $("#fPj"); f.reset(); f.dataset.rol = rol;
-  $("#dlgTit").textContent = rol === "dm" ? "Entrar como DM" : "Crea tu personaje";
-  if (rol === "dm") f.elements.nombre.value = leer(LS.pers, []).find((p) => p.rol === "dm")?.nombre ?? "";
-  $("#dlg").showModal();
-}
-$("#bNuevoPj").onclick = () => abrirDlg("jugador");
-$("#bDm").onclick = () => abrirDlg("dm");
+$("#bTiraEntrada").onclick = () => {
+  const p = personajes().find((x) => x.id === elegido);
+  if (!p || tirandoEntrada || entradaDe(p.id)) return;
+  const dado = azar(20) + 1, mod = Math.max(0, ent(p.mod, 0));
+  const v = { dado, mod, total: dado + mod, crit: dado === 20 ? "nat20" : dado === 1 ? "nat1" : "" };
+  guardarEntrada(p.id, v); // se guarda antes de animar para que recargar no permita repetirla
+  tirandoEntrada = true;
+  $("#bTiraEntrada").disabled = true; $("#bNuevoPj").disabled = true;
+  if (RETRASO) $("#eDado").classList.add("rueda");
+  setTimeout(() => {
+    tirandoEntrada = false; $("#bNuevoPj").disabled = false;
+    pintarCajaD20();
+    $("#eDado").classList.add("fin");
+  }, RETRASO);
+};
+
+$("#bEntrar").onclick = async () => {
+  const p = personajes().find((x) => x.id === elegido), v = p && entradaDe(p.id);
+  if (!v) return;
+  $("#bEntrar").disabled = true;
+  await entrar({ ...p, iniciativa: v.total });
+  $("#bEntrar").disabled = false;
+  if (!S.yo || v.publicada) return;
+  guardarEntrada(p.id, { ...v, publicada: true });
+  publicarTirada(S.codigo, {
+    autor: S.yo.nombre, texto: `Entrada a la mesa (1d20${modTxt(v.mod)})`,
+    detalle: `[${v.dado}]${v.mod ? " " + modTxt(v.mod) : ""}`, total: v.total, crit: v.crit
+  });
+};
+
+$("#bOtra").onclick = () => {
+  history.replaceState(null, "", location.pathname);
+  vista("inicio");
+};
+
+function abrirDlg() { $("#fPj").reset(); $("#dlg").showModal(); }
+$("#bNuevoPj").onclick = abrirDlg;
 $("#dlgCancel").onclick = () => $("#dlg").close();
 $("#fPj").addEventListener("submit", (e) => {
   e.preventDefault();
-  const f = new FormData(e.target), dm = rolNuevo === "dm";
+  const f = new FormData(e.target);
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
-  $("#dlg").close();
-  entrar({
-    id: dm ? (leer(LS.pers, []).find((p) => p.rol === "dm")?.id ?? rid()) : rid(), rol: rolNuevo, nombre: f.get("nombre").trim(),
-    clase: dm ? "" : f.get("clase").trim(), vidaMax,
+  const p = {
+    id: rid(), rol: "jugador", nombre: f.get("nombre").trim(), clase: f.get("clase").trim(), vidaMax,
     vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
-    mod: dm ? 0 : Math.max(0, ent(f.get("mod"), 0)),
-    inspiracion: dm ? 0 : Math.max(0, ent(f.get("insp"), 0)),
-    nota: dm ? "" : f.get("nota").trim()
-  });
+    mod: Math.max(0, ent(f.get("mod"), 0)),
+    intel: rango(ent(f.get("intel"), 10), 1, 30),
+    inspiracion: Math.max(0, ent(f.get("insp"), 0)),
+    capacidades: f.get("capacidades").trim(), nota: f.get("nota").trim()
+  };
+  if (!p.nombre) return aviso("Ponle un nombre a tu personaje.");
+  $("#dlg").close();
+  guardar(LS.pers, [...leer(LS.pers, []), p]);
+  elegido = p.id;
+  pintarEntrada();
 });
 
 async function entrar(p) {
-  S.yo = { ...p, iniciativa: null, mod: Math.max(0, ent(p.mod, 0)), inspiracion: Math.max(0, ent(p.inspiracion, 0)) };
+  S.yo = { ...p, iniciativa: p.iniciativa ?? null, mod: Math.max(0, ent(p.mod, 0)), inspiracion: Math.max(0, ent(p.inspiracion, 0)), intel: rango(ent(p.intel, 10), 1, 30), capacidades: p.capacidades ?? "" };
   persistirLocal();
   try {
     await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
-  } catch (err) { return errorRed(err); }
+  } catch (err) { S.yo = null; return errorRed(err); }
   if (S.yo.rol !== "dm") crearFicha();
   $("#mNombre").textContent = S.mesa.nombre;
   $("#mCodigo").textContent = S.codigo;
   $("#cHoja").hidden = S.yo.rol === "dm";
   $("#cDm").hidden = S.yo.rol !== "dm";
+  $("#cHistorial").classList.toggle("ancha", S.yo.rol !== "dm");
+  $("#total3d").hidden = true;
   S.escenaUrl = ""; S.monstruos = []; S.fichas = [];
   $("#tablero").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
   $("#dNum").textContent = "–"; $("#res").className = "resultado"; $("#d3").className = "dado3d";
@@ -165,13 +265,15 @@ async function entrar(p) {
     onSnapshot(query(collection(db, "mesas", S.codigo, "monstruos"), orderBy("orden")), pintarEnemigos, errorRed)
   ];
   vista("mesa");
+  prepararDados3d();
 }
 
 function datosPublicos() {
-  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota = "", inspiracion = 0 } = S.yo;
-  return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota, inspiracion, actualizado: serverTimestamp() };
+  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota = "", inspiracion = 0, intel = 10, capacidades = "" } = S.yo;
+  return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota, inspiracion, intel, capacidades, actualizado: serverTimestamp() };
 }
 function persistirLocal() {
+  if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
   const { iniciativa, ...p } = S.yo;
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
@@ -189,8 +291,9 @@ function pintarHoja() {
   $("#hNombre").value = y.nombre; $("#hClase").value = y.clase;
   $("#hMax").value = y.vidaMax; $("#hMod").value = y.mod;
   $("#hIni").textContent = y.iniciativa ?? "–";
-  $("#hInsp").textContent = y.inspiracion ?? 0; $("#bInsp").disabled = !(y.inspiracion > 0);
+  $("#hInsp").textContent = y.inspiracion ?? 0; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
   $("#hNota").value = y.nota ?? "";
+  $("#hCap").value = y.capacidades ?? ""; $("#hIntel").value = y.intel ?? 10;
   $("#hVida").textContent = `${y.vida} / ${y.vidaMax}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
   $("#hBarra").dataset.e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
@@ -213,6 +316,8 @@ $("#hMax").onchange = (e) => {
 };
 $("#hMod").onchange = (e) => cambiar({ mod: Math.max(0, ent(e.target.value, 0)) });
 $("#hNota").onchange = (e) => cambiar({ nota: e.target.value.trim() });
+$("#hCap").onchange = (e) => cambiar({ capacidades: e.target.value.trim() });
+$("#hIntel").onchange = (e) => cambiar({ intel: rango(ent(e.target.value, 10), 1, 30) });
 
 /* ---------- Dados ---------- */
 function syncModo() {
@@ -241,27 +346,92 @@ function mostrarDado(total, crit, d) {
   }, RETRASO);
 }
 
-function tirar({ d, n, mod, modo, texto }) {
-  mod = Math.max(0, mod);
-  const r = () => azar(d) + 1;
-  const adv = d === 20 && n === 1 && modo !== "normal";
-  let dados, usado;
-  if (adv) { dados = [r(), r()]; usado = modo === "ventaja" ? Math.max(...dados) : Math.min(...dados); }
-  else { dados = Array.from({ length: n }, r); usado = dados.reduce((a, b) => a + b, 0); }
-  const total = Math.max(0, usado + mod);
-  const crit = d === 20 && n === 1 ? (usado === 20 ? "nat20" : usado === 1 ? "nat1" : "") : "";
-  const detalle = `[${dados.join(", ")}]${adv ? " " + modo : ""}${mod ? " " + modTxt(mod) : ""}`;
-  const res = { total, crit };
-  setTimeout(() => addDoc(collection(db, "mesas", S.codigo, "tiradas"), {
-    autor: S.yo.nombre, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit, ts: serverTimestamp()
-  }).catch(errorRed), RETRASO);
-  mostrarDado(total, crit, d);
-  return res;
+/* Dados 3D (@3d-dice/dice-box). Si algo falla, queda el dado 2D de siempre. */
+const DADOS_BASE = "https://cdn.jsdelivr.net/npm/@3d-dice/dice-box@1.1.4/dist/";
+const COLOR_DADO = "#b88a4a", COLOR_VENTAJA = "#9a8cff";
+let caja = null, cargandoCaja = null, ocupado = false;
+
+const limite = (promesa, ms) => new Promise((ok, mal) => {
+  const t = setTimeout(() => mal(new Error("Tiempo de espera agotado")), ms);
+  promesa.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); mal(e); });
+});
+function hayWebGL() {
+  try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); }
+  catch { return false; }
+}
+function sin3d(motivo) {
+  caja = null;
+  $("#escenario").classList.remove("con3d");
+  $("#total3d").hidden = true;
+  $("#estado3d").textContent = motivo;
+}
+function prepararDados3d() {
+  if (cargandoCaja) { dispatchEvent(new Event("resize")); return; } // reajusta el lienzo al volver a la mesa
+  if (!RETRASO) { cargandoCaja = Promise.resolve(); return sin3d("Animación reducida: dados en 2D."); }
+  if (!hayWebGL()) { cargandoCaja = Promise.resolve(); return sin3d("Este navegador no admite 3D: dados en 2D."); }
+  cargandoCaja = limite((async () => {
+    const { default: DiceBox } = await import(`${DADOS_BASE}dice-box.es.min.js`);
+    const c = new DiceBox({
+      container: "#caja3d", origin: DADOS_BASE, assetPath: "assets/",
+      theme: "default", themeColor: COLOR_DADO, scale: 9
+    });
+    await c.init();
+    return c;
+  })(), 20000).then((c) => {
+    caja = c;
+    $("#escenario").classList.add("con3d");
+    $("#estado3d").textContent = "";
+    dispatchEvent(new Event("resize"));
+  }).catch((err) => { console.warn("Dados 3D no disponibles:", err); sin3d("No se pudo cargar el 3D: dados en 2D."); });
+}
+
+// Devuelve los valores de cada dado: del motor 3D o, si no está listo, del generador seguro.
+async function lanzar(n, d, color) {
+  if (caja) {
+    try {
+      $("#total3d").hidden = true;
+      $("#escenario").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const r = await limite(caja.roll(`${n}d${d}`, { themeColor: color }), 10000);
+      const valores = r.map((x) => x.value);
+      if (valores.length === n && valores.every((v) => v >= 1 && v <= d)) return { valores, en3d: true };
+      throw new Error("Resultado incompleto");
+    } catch (err) { console.warn(err); caja?.clear(); sin3d("El 3D falló: dados en 2D."); }
+  }
+  return { valores: Array.from({ length: n }, () => azar(d) + 1), en3d: false };
+}
+
+const publicarTirada = (codigo, datos) =>
+  addDoc(collection(db, "mesas", codigo, "tiradas"), { ...datos, ts: serverTimestamp() }).catch(errorRed);
+
+function bloquearDados(v) { ocupado = v; ["#bTirar", "#bIni"].forEach((s) => { $(s).disabled = v; }); $("#bInsp").disabled = v || !(S.yo?.inspiracion > 0); }
+
+async function tirar({ d, n, mod, modo, texto }) {
+  if (ocupado) return null;
+  bloquearDados(true);
+  const codigo = S.codigo, autor = S.yo.nombre;
+  try {
+    mod = Math.max(0, mod);
+    const adv = d === 20 && n === 1 && modo !== "normal";
+    const { valores: dados, en3d } = await lanzar(adv ? 2 : n, d, adv ? COLOR_VENTAJA : COLOR_DADO);
+    const usado = adv ? (modo === "ventaja" ? Math.max(...dados) : Math.min(...dados)) : dados.reduce((a, b) => a + b, 0);
+    const total = Math.max(0, usado + mod);
+    const crit = d === 20 && n === 1 ? (usado === 20 ? "nat20" : usado === 1 ? "nat1" : "") : "";
+    const detalle = `[${dados.join(", ")}]${adv ? " " + modo : ""}${mod ? " " + modTxt(mod) : ""}`;
+    if (en3d) {
+      const t = $("#total3d");
+      t.textContent = `Total ${total}`; t.className = `total3d ${crit}`; t.hidden = false;
+    } else {
+      mostrarDado(total, crit, d);
+      await new Promise((ok) => setTimeout(ok, RETRASO));
+    }
+    await publicarTirada(codigo, { autor, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit });
+    return { total, crit };
+  } finally { bloquearDados(false); }
 }
 
 $$("[data-insp]").forEach((b) => { b.onclick = () => { cambiar({ inspiracion: Math.max(0, (S.yo.inspiracion || 0) + +b.dataset.insp) }); pintarHoja(); }; });
 $("#bInsp").onclick = () => {
-  if (!(S.yo.inspiracion > 0)) return;
+  if (ocupado || !(S.yo.inspiracion > 0)) return;
   cambiar({ inspiracion: S.yo.inspiracion - 1 }); pintarHoja();
   tirar({ d: 20, n: 1, mod: 0, modo: "ventaja", texto: "Inspiración (1d20 con ventaja)" });
 };
@@ -269,9 +439,11 @@ $("#bTirar").onclick = () => {
   const n = rango(ent($("#dN").value, 1), 1, 20);
   tirar({ d: S.dado, n, mod: Math.max(0, ent($("#dMod").value, 0)), modo: $("input[name=modo]:checked").value });
 };
-$("#bIni").onclick = () => {
-  const r = tirar({ d: 20, n: 1, mod: S.yo.mod, modo: "normal", texto: `Iniciativa (1d20${modTxt(S.yo.mod)})` });
-  setTimeout(() => { cambiar({ iniciativa: r.total }); pintarHoja(); }, RETRASO);
+$("#bIni").onclick = async () => {
+  const yo = S.yo;
+  const r = await tirar({ d: 20, n: 1, mod: yo.mod, modo: "normal", texto: `Iniciativa (1d20${modTxt(yo.mod)})` });
+  if (!r || S.yo !== yo) return;
+  cambiar({ iniciativa: r.total }); pintarHoja();
 };
 
 /* ---------- Tiempo real: jugadores e historial ---------- */
@@ -279,6 +451,9 @@ function pintarJugadores(snap) {
   const orden = (j) => (j.rol === "dm" ? Infinity : j.iniciativa ?? -Infinity);
   const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => orden(b) - orden(a) || String(a.nombre).localeCompare(b.nombre));
   S.jugadores = arr;
+  const turnos = arr.filter((j) => j.rol !== "dm" && j.iniciativa != null);
+  const pos = turnos.findIndex((j) => j.id === S.yo?.id);
+  $("#hTurno").textContent = pos < 0 ? "" : `Turno ${pos + 1} de ${turnos.length}`;
   const yoDoc = arr.find((j) => j.id === S.yo?.id);
   if (yoDoc && S.yo.rol !== "dm" && (yoDoc.inspiracion || 0) !== (S.yo.inspiracion || 0)) {
     S.yo.inspiracion = yoDoc.inspiracion || 0; persistirLocal(); pintarHoja();
@@ -289,7 +464,7 @@ function pintarJugadores(snap) {
     const pct = rango((j.vida / j.vidaMax) * 100, 0, 100);
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
     return `<li class="jug${mio}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong>
-      <small>${esc(j.clase || "")}</small>${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <small>${esc([j.clase, j.intel ? `INT ${j.intel}` : ""].filter(Boolean).join(" · "))}</small>${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
       <span class="pv">${j.vida}/${j.vidaMax}<small>Inspiración ${j.inspiracion || 0}</small>${S.yo?.rol === "dm" ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
@@ -494,6 +669,8 @@ $("#jugadores").addEventListener("click", async (e) => {
   try { await updateDoc(refJug(j.id), { inspiracion: (j.inspiracion || 0) + 1 }); aviso(`Inspiración otorgada a ${j.nombre}.`); } catch (err) { errorRed(err); }
 });
 
+$("#bIrMapa").onclick = () => $("#cEscena").scrollIntoView({ behavior: RETRASO ? "smooth" : "auto" });
+
 /* ---------- Compartir ---------- */
 const urlMesa = () => `${location.origin}${location.pathname}?mesa=${S.codigo}`;
 const textoInv = () => `¡Únete a mi mesa de Calabozos y Dragones "${S.mesa.nombre}"! Código: ${S.codigo}\n${urlMesa()}`;
@@ -514,6 +691,7 @@ $("#bFb").onclick = () => window.open(
 $("#bSalir").onclick = async () => {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
   try { await deleteDoc(refJug(S.yo.id)); await deleteDoc(refFicha(S.yo.id)); } catch { /* sin conexión */ }
+  if (S.yo.rol !== "dm") guardarEntrada(S.yo.id, null);
   S.yo = null;
   history.replaceState(null, "", location.pathname);
   vista("inicio");
@@ -521,4 +699,4 @@ $("#bSalir").onclick = async () => {
 
 /* ---------- Arranque ---------- */
 const enlace = new URLSearchParams(location.search).get("mesa");
-if (enlace) { $("#uCodigo").value = normCodigo(enlace); abrirMesa(enlace); }
+if (enlace) { $("#uCodigo").value = normCodigo(enlace); abrirMesa(enlace, true); }

@@ -116,7 +116,7 @@ dialog::backdrop{background:#050712cc;backdrop-filter:blur(3px)}
 dialog[open]{animation:abrir .25s ease-out}
 @keyframes abrir{from{opacity:0;transform:translateY(14px) scale(.97)}}
 dialog menu{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.6rem;margin:1rem 0 0;padding:0}
-form[data-rol="dm"] .solo-pj{display:none}
+dialog{max-height:92dvh;overflow-y:auto}
 
 .aviso{position:fixed;left:50%;bottom:1.2rem;z-index:20;max-width:min(92vw,480px);padding:.7rem 1.1rem;color:var(--perg);
   background:#262c4e;border:1px solid var(--oro);border-radius:12px;box-shadow:0 8px 30px #000a;
@@ -168,6 +168,34 @@ h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
   45%{transform:translateY(0) rotate3d(1,.4,.6,430deg)}62%{transform:translateY(-30px) rotate3d(.6,1,0,560deg)}
   80%{transform:translateY(0) rotate3d(1,1,0,660deg)}90%{transform:translateY(-8px) rotate3d(1,1,0,700deg)}100%{transform:translateY(0) rotate3d(1,1,0,720deg)}}
 @keyframes fin{0%{transform:scale(1.18)}100%{transform:none}}
+
+/* Escenario de dados: el 3D y el respaldo 2D comparten el mismo espacio */
+.escenario{position:relative;width:100%;height:clamp(210px,38vh,320px);margin-top:1rem;overflow:hidden;
+  border:2px solid var(--bronce);border-radius:var(--r);background:radial-gradient(circle at 50% 50%,#2c2754,#10142a 70%)}
+#caja3d,.escenario .resultado{position:absolute;inset:0}
+#caja3d{visibility:hidden}
+#caja3d canvas{display:block;width:100%;height:100%}
+.escenario .resultado{margin:0;border:0;border-radius:0;background:none;min-height:0}
+.escenario .dado3d{width:min(50vw,150px)}
+.escenario.con3d #caja3d{visibility:visible}
+.escenario.con3d .resultado{visibility:hidden}
+.total3d{position:absolute;left:.5rem;top:.5rem;margin:0;padding:.1rem .8rem;white-space:nowrap;
+  font:700 1.4rem var(--serif);color:var(--perg);background:#0c1124b3;border:1px solid var(--bronce);border-radius:99px;pointer-events:none}
+.total3d.nat20{color:var(--oro);border-color:var(--oro);box-shadow:0 0 18px #e0bf74aa}
+.total3d.nat1{color:var(--dano);border-color:var(--dano);box-shadow:0 0 18px #d9604faa}
+#estado3d{margin:.35rem 0 0;font-size:.85rem}
+
+/* Entrada del jugador */
+.caja-insp{text-align:center}
+.caja-insp .acciones{justify-content:center}
+.mini-dado{min-height:0;margin:0 auto;width:150px;height:140px}
+.mini-dado .dado3d{width:110px}
+.mini-dado #eNum{position:relative;margin-top:8%;font-size:2.2rem}
+.pj[aria-pressed="true"]{border-color:var(--oro);background:#2a2440;box-shadow:0 0 14px #e0bf7455}
+
+/* Sesión de jugador que llegó por enlace: sin opciones de DM */
+body.invitado .solo-inicio-dm{display:none}
+#cEscena{scroll-margin-top:.5rem}
 
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
