@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D&D for Dummies: Calabozos y Dragones en español</title>
+<meta name="theme-color" content="#0b0e1c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 58 19v26L32 60 6 45V19z' fill='%23141a2f' stroke='%23e0bf74' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M32 15 47 41H17z' fill='%232a2440' stroke='%239a8cff' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M32 4v11M58 19 47 41M6 19l11 22M17 41 32 60M47 41 32 60' stroke='%23e0bf74' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Almendra:wght@400;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="barra">
+  <a class="marca" href="./">D&amp;D for Dummies</a>
+  <span class="sub">Calabozos y Dragones</span>
+</header>
+
+<main>
+  <!-- INICIO -->
+  <section data-vista="inicio">
+    <h1>Tu mesa de Calabozos y Dragones, lista en un minuto</h1>
+    <p class="lead">Crea una mesa, comparte el enlace y tiren dados juntos, cada quien desde su dispositivo.</p>
+    <div class="dos">
+      <form class="tarjeta" id="fCrear" autocomplete="off">
+        <h2>Crear una mesa</h2>
+        <label>Nombre de la mesa
+          <input id="cNombre" required maxlength="50" placeholder="La Cripta del Dragón Rojo">
+        </label>
+        <label>Código (puedes cambiarlo)
+          <input id="cCodigo" maxlength="8" class="codigo-in">
+        </label>
+        <p><span class="chip">Modo: DM humano</span></p>
+        <p class="nota">El DM automático llegará en una próxima versión.</p>
+        <button class="btn primario" type="submit">Crear mesa</button>
+      </form>
+      <form class="tarjeta" id="fUnir" autocomplete="off">
+        <h2>Entrar con un código</h2>
+        <label>Código de la mesa
+          <input id="uCodigo" required maxlength="8" class="codigo-in" placeholder="K7M2Q">
+        </label>
+        <button class="btn primario" type="submit">Buscar mesa</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ELEGIR PERSONAJE -->
+  <section data-vista="entrada" hidden>
+    <h1 id="eMesa"></h1>
+    <p class="lead">Código <b class="codigo" id="eCodigo"></b>. Elige con quién vas a jugar.</p>
+    <div class="tarjeta">
+      <h2>Tus personajes</h2>
+      <ul class="lista" id="listaPj"></ul>
+      <div class="acciones">
+        <button class="btn primario" id="bNuevoPj">Crear personaje rápido</button>
+        <button class="btn" id="bDm">Entrar como DM</button>
+        <button class="btn sec" id="bOtra">Cambiar de mesa</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- MESA -->
+  <section data-vista="mesa" hidden>
+    <div class="cab-mesa">
+      <div>
+        <h1 id="mNombre"></h1>
+        <p>Código <b class="codigo" id="mCodigo"></b></p>
+      </div>
+      <div class="acciones">
+        <button class="btn" id="bCopiar">Copiar invitación</button>
+        <button class="btn" id="bWa">WhatsApp</button>
+        <button class="btn" id="bFb">Facebook</button>
+        <button class="btn sec" id="bSalir">Salir</button>
+      </div>
+    </div>
+
+    <div class="rejilla">
+      <section class="tarjeta ancha" id="cEscena">
+        <h2 id="escTitulo">Escena</h2>
+        <p class="vacio" id="escVacio">Todavía no hay mapa en la escena.</p>
+        <img id="mapa" alt="Mapa de la escena actual" referrerpolicy="no-referrer" hidden>
+      </section>
+
+      <section class="tarjeta ancha" id="cDm" hidden>
+        <h2>Panel del DM</h2>
+        <div class="dm-cols">
+          <div>
+            <h3>Mapa o escena</h3>
+            <div class="presets" id="presets"></div>
+            <label>Enlace directo a una imagen (https)<input id="mUrl" type="url" placeholder="https://ejemplo.com/mapa.jpg"></label>
+            <label>Título de la escena<input id="mTitulo" maxlength="60" placeholder="La entrada de la cripta"></label>
+            <div class="acciones">
+              <button class="btn primario" id="bMapa">Mostrar en la mesa</button>
+              <button class="btn sec" id="bSinMapa">Quitar mapa</button>
+            </div>
+          </div>
+          <form id="fMon" autocomplete="off">
+            <h3>Agregar enemigos</h3>
+            <label>Nombre<input name="nombre" required maxlength="40" placeholder="Goblin"></label>
+            <div class="campos">
+              <label>Cantidad<input name="cant" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
+              <label>HP<input name="hp" type="number" min="1" value="7" inputmode="numeric"></label>
+              <label>CA<input name="ca" type="number" min="0" value="12" inputmode="numeric"></label>
+            </div>
+            <label>Notas o ataque<input name="nota" maxlength="120" placeholder="Cimitarra +4, 1d6+2 cortante"></label>
+            <button class="btn primario" type="submit">Agregar a la mesa</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="tarjeta" id="cHoja">
+        <h2>Tu personaje</h2>
+        <p class="nota">Todo se guarda solo y la mesa lo ve al instante.</p>
+        <div class="campos">
+          <label>Nombre<input id="hNombre" maxlength="40"></label>
+          <label>Clase y nivel<input id="hClase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
+          <label>Vida máxima<input id="hMax" type="number" min="1" inputmode="numeric"></label>
+          <label>Mod. de iniciativa<input id="hMod" type="number" inputmode="numeric"></label>
+        </div>
+        <label>Nota o hechizos rápidos<textarea id="hNota" maxlength="200" rows="2" placeholder="Bola de fuego, Escudo, 3 espacios de nivel 3"></textarea></label>
+        <div class="vida">
+          <div class="barra-vida" id="hBarra"><i></i></div>
+          <p class="pv-grande">Vida <b id="hVida"></b></p>
+        </div>
+        <div class="botonera">
+          <button class="btn" data-hp="-1" aria-label="Quitar 1 de vida">−1</button>
+          <button class="btn" data-hp="1" aria-label="Sumar 1 de vida">+1</button>
+          <input id="hCant" type="number" min="1" value="5" inputmode="numeric" aria-label="Cantidad de daño o curación">
+          <button class="btn dano" id="bDano">Daño</button>
+          <button class="btn cura" id="bCura">Curar</button>
+        </div>
+        <label>Iniciativa<input id="hIniIn" type="number" inputmode="numeric" placeholder="Sin tirar"></label>
+        <button class="btn primario" id="bIni">Tirar iniciativa (1d20 + mod)</button>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Dados</h2>
+        <div class="dados" id="dados" role="group" aria-label="Tipo de dado">
+          <button class="dado" data-d="4" aria-pressed="false">d4</button>
+          <button class="dado" data-d="6" aria-pressed="false">d6</button>
+          <button class="dado" data-d="8" aria-pressed="false">d8</button>
+          <button class="dado" data-d="10" aria-pressed="false">d10</button>
+          <button class="dado" data-d="12" aria-pressed="false">d12</button>
+          <button class="dado" data-d="20" aria-pressed="true">d20</button>
+        </div>
+        <div class="campos">
+          <label>Cantidad<input id="dN" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
+          <label>Modificador<input id="dMod" type="number" value="0" inputmode="numeric"></label>
+        </div>
+        <div class="modo" role="radiogroup" aria-label="Modo de tirada">
+          <label><input type="radio" name="modo" value="normal" checked>Normal</label>
+          <label><input type="radio" name="modo" value="ventaja">Ventaja</label>
+          <label><input type="radio" name="modo" value="desventaja">Desventaja</label>
+        </div>
+        <button class="btn primario" id="bTirar">Tirar</button>
+        <div class="resultado" id="res" aria-live="polite">–</div>
+      </section>
+
+      <section class="tarjeta" id="cEnemigos">
+        <h2>Enemigos</h2>
+        <ul class="lista" id="enemigos"></ul>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Mesa y orden de iniciativa</h2>
+        <ul class="lista" id="jugadores"></ul>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Historial de tiradas</h2>
+        <ul class="lista" id="historial" aria-live="polite"></ul>
+      </section>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form id="fPj" data-rol="jugador" autocomplete="off">
+    <h2 id="dlgTit">Crea tu personaje</h2>
+    <p class="nota">Solo lo básico. Podrás editar todo después en tu hoja.</p>
+    <label>Nombre<input name="nombre" required maxlength="40"></label>
+    <div class="solo-pj">
+      <label>Clase y nivel<input name="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
+      <div class="campos">
+        <label>Vida actual<input name="vida" type="number" min="0" value="10" inputmode="numeric"></label>
+        <label>Vida máxima<input name="vidaMax" type="number" min="1" value="10" inputmode="numeric"></label>
+      </div>
+      <label>Mod. de iniciativa<input name="mod" type="number" value="0" inputmode="numeric"></label>
+      <label>Nota o hechizos rápidos<textarea name="nota" maxlength="200" rows="2"></textarea></label>
+    </div>
+    <menu>
+      <button type="button" class="btn sec" id="dlgCancel">Cancelar</button>
+      <button type="submit" class="btn primario">Entrar a la mesa</button>
+    </menu>
+  </form>
+</dialog>
+
+<div class="aviso" id="aviso" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
