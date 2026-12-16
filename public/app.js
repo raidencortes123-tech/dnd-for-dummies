@@ -58,6 +58,26 @@ function errorRed(err) {
     : "No se pudo conectar con la mesa. Revisa tu conexión e inténtalo de nuevo.");
 }
 
+/* ---------- Reglas de la hoja de personaje ---------- */
+const ATRIBUTOS = ["fue", "des", "con", "int", "sab", "car"];
+const modDe = (v) => Math.floor((v - 10) / 2);
+const signo = (n) => (n < 0 ? "−" : "+") + Math.abs(n);
+
+// Completa los campos que falten, para que los personajes de versiones anteriores sigan sirviendo.
+function normalizar(p) {
+  // Sin características guardadas: la Destreza conserva el modificador de iniciativa que ya tenía.
+  const previos = p.attr ?? { des: 10 + 2 * ent(p.mod, 0), int: ent(p.intel, 10) };
+  const attr = Object.fromEntries(ATRIBUTOS.map((k) => [k, rango(ent(previos[k], 10), 1, 30)]));
+  return {
+    raza: "", trasfondo: "", alineamiento: "", jugador: "", px: 0, comp: 2, ca: 10, vel: 30, temp: 0,
+    dg: "", dgUsados: 0, exitos: 0, fallos: 0, inventario: "", capacidades: "", nota: "", clase: "",
+    ...p, attr, mod: modDe(attr.des), intel: attr.int,
+    mon: { pc: 0, pp: 0, pe: 0, po: 0, ppt: 0, ...p.mon },
+    salv: p.salv ?? [], hab: p.hab ?? [], inspiracion: Math.max(0, ent(p.inspiracion, 0))
+  };
+}
+const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "jugador", "px", "comp", "ca", "vel", "temp", "dg", "dgUsados", "exitos", "fallos", "inventario", "attr", "mon", "salv", "hab"];
+
 /* ---------- Sesión de DM: crear o retomar ---------- */
 $("#cCodigo").value = codigoAzar();
 $$(".codigo-in").forEach((i) => i.addEventListener("input", () => { i.value = normCodigo(i.value); }));
@@ -165,7 +185,7 @@ function pintarCajaD20() {
   $("#eDado").className = "dado3d";
   $("#eRes").className = "resultado mini-dado" + (v?.crit ? " " + v.crit : "");
   $("#eNum").textContent = v ? v.dado : "–";
-  $("#eTexto").textContent = v ? `Tu iniciativa: ${v.total} (${v.dado}${v.mod ? " + " + v.mod : ""})`
+  $("#eTexto").textContent = v ? `${v.dado === 20 ? "¡20 natural! " : ""}Tu iniciativa: ${v.total} (dado ${v.dado}${v.mod ? " " + modTxt(v.mod) : ""})`
     : p ? `Tira por ${p.nombre}.` : "Elige un personaje para tirar.";
   $("#bTiraEntrada").disabled = !p || !!v;
   $("#bEntrar").disabled = !v;
@@ -182,8 +202,8 @@ $("#listaPj").addEventListener("click", (e) => {
 $("#bTiraEntrada").onclick = () => {
   const p = personajes().find((x) => x.id === elegido);
   if (!p || tirandoEntrada || entradaDe(p.id)) return;
-  const dado = azar(20) + 1, mod = Math.max(0, ent(p.mod, 0));
-  const v = { dado, mod, total: dado + mod, crit: dado === 20 ? "nat20" : dado === 1 ? "nat1" : "" };
+  const dado = azar(20) + 1, mod = normalizar(p).mod;
+  const v = { dado, mod, total: Math.max(0, dado + mod), crit: dado === 20 ? "nat20" : dado === 1 ? "nat1" : "" };
   guardarEntrada(p.id, v); // se guarda antes de animar para que recargar no permita repetirla
   tirandoEntrada = true;
   $("#bTiraEntrada").disabled = true; $("#bNuevoPj").disabled = true;
@@ -199,7 +219,7 @@ $("#bEntrar").onclick = async () => {
   const p = personajes().find((x) => x.id === elegido), v = p && entradaDe(p.id);
   if (!v) return;
   $("#bEntrar").disabled = true;
-  await entrar({ ...p, iniciativa: v.total });
+  await entrar({ ...p, iniciativa: v.total, d20: v.dado });
   $("#bEntrar").disabled = false;
   if (!S.yo || v.publicada) return;
   guardarEntrada(p.id, { ...v, publicada: true });
@@ -221,14 +241,12 @@ $("#fPj").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
-  const p = {
-    id: rid(), rol: "jugador", nombre: f.get("nombre").trim(), clase: f.get("clase").trim(), vidaMax,
+  const p = normalizar({
+    id: rid(), rol: "jugador", nombre: f.get("nombre").trim(), clase: f.get("clase").trim(),
+    jugador: f.get("jugador").trim(), raza: f.get("raza").trim(), vidaMax,
     vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
-    mod: Math.max(0, ent(f.get("mod"), 0)),
-    intel: rango(ent(f.get("intel"), 10), 1, 30),
-    inspiracion: Math.max(0, ent(f.get("insp"), 0)),
-    capacidades: f.get("capacidades").trim(), nota: f.get("nota").trim()
-  };
+    attr: Object.fromEntries(ATRIBUTOS.map((k) => [k, ent(f.get(k), 10)]))
+  });
   if (!p.nombre) return aviso("Ponle un nombre a tu personaje.");
   $("#dlg").close();
   guardar(LS.pers, [...leer(LS.pers, []), p]);
@@ -237,7 +255,7 @@ $("#fPj").addEventListener("submit", (e) => {
 });
 
 async function entrar(p) {
-  S.yo = { ...p, iniciativa: p.iniciativa ?? null, mod: Math.max(0, ent(p.mod, 0)), inspiracion: Math.max(0, ent(p.inspiracion, 0)), intel: rango(ent(p.intel, 10), 1, 30), capacidades: p.capacidades ?? "" };
+  S.yo = { ...normalizar(p), iniciativa: p.iniciativa ?? null, d20: p.d20 ?? null };
   persistirLocal();
   try {
     await setDoc(refJug(S.yo.id), datosPublicos(), { merge: true });
@@ -247,7 +265,6 @@ async function entrar(p) {
   $("#mCodigo").textContent = S.codigo;
   $("#cHoja").hidden = S.yo.rol === "dm";
   $("#cDm").hidden = S.yo.rol !== "dm";
-  $("#cHistorial").classList.toggle("ancha", S.yo.rol !== "dm");
   $("#total3d").hidden = true;
   S.escenaUrl = ""; S.monstruos = []; S.fichas = [];
   $("#tablero").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
@@ -269,12 +286,14 @@ async function entrar(p) {
 }
 
 function datosPublicos() {
-  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota = "", inspiracion = 0, intel = 10, capacidades = "" } = S.yo;
-  return { nombre, clase, vida, vidaMax, mod, rol, iniciativa, nota, inspiracion, intel, capacidades, actualizado: serverTimestamp() };
+  const { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades } = S.yo;
+  const datos = { nombre, clase, vida, vidaMax, mod, rol, iniciativa, d20, nota, inspiracion, intel, capacidades, actualizado: serverTimestamp() };
+  if (rol !== "dm") CAMPOS_HOJA.forEach((k) => { datos[k] = S.yo[k]; });
+  return datos;
 }
 function persistirLocal() {
   if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
-  const { iniciativa, ...p } = S.yo;
+  const { iniciativa, d20, ...p } = S.yo; // el turno pertenece a la mesa, no al personaje
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
   guardar(LS.pers, l); guardar(LS.ult, p.id);
@@ -286,38 +305,74 @@ async function cambiar(parcial) {
 }
 
 /* ---------- Hoja del personaje ---------- */
+const leerRuta = (o, ruta) => ruta.split(".").reduce((v, k) => v?.[k], o);
+
 function pintarHoja() {
   const y = S.yo;
-  $("#hNombre").value = y.nombre; $("#hClase").value = y.clase;
-  $("#hMax").value = y.vidaMax; $("#hMod").value = y.mod;
+  $$("[data-h]").forEach((el) => {
+    if (el !== document.activeElement) el.value = leerRuta(y, el.dataset.h) ?? ""; // no pisa lo que se está escribiendo
+  });
+  const bono = (lista, clave, atributo) => modDe(y.attr[atributo]) + (lista.includes(clave) ? y.comp : 0);
+  $$("[data-mod]").forEach((o) => { o.textContent = signo(modDe(y.attr[o.dataset.mod])); });
+  $$("[data-salv]").forEach((c) => {
+    c.checked = y.salv.includes(c.dataset.salv);
+    $(`[data-vsalv="${c.dataset.salv}"]`).textContent = signo(bono(y.salv, c.dataset.salv, c.dataset.salv));
+  });
+  $$("[data-hab]").forEach((c) => {
+    c.checked = y.hab.includes(c.dataset.hab);
+    $(`[data-vhab="${c.dataset.hab}"]`).textContent = signo(bono(y.hab, c.dataset.hab, c.dataset.attr));
+  });
+  $$("[data-muerte]").forEach((c) => { c.checked = +c.dataset.n <= y[c.dataset.muerte]; });
+  $("#hPasiva").textContent = Math.max(0, 10 + bono(y.hab, "percepcion", "sab"));
+  $("#hModIni").textContent = signo(y.mod);
   $("#hIni").textContent = y.iniciativa ?? "–";
-  $("#hInsp").textContent = y.inspiracion ?? 0; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
-  $("#hNota").value = y.nota ?? "";
-  $("#hCap").value = y.capacidades ?? ""; $("#hIntel").value = y.intel ?? 10;
-  $("#hVida").textContent = `${y.vida} / ${y.vidaMax}`;
+  $("#hInsp").textContent = y.inspiracion; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
+  $("#hVida").textContent = `${y.vida} / ${y.vidaMax}${y.temp ? ` (+${y.temp} temporales)` : ""}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
   $("#hBarra").dataset.e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
   $("#hBarra i").style.width = pct + "%";
 }
-const ajustarVida = (d) => { cambiar({ vida: rango(S.yo.vida + d, 0, S.yo.vidaMax) }); pintarHoja(); };
+
+function ajustarVida(d) {
+  const y = S.yo, cambios = {};
+  if (d < 0) { // el daño gasta primero los HP temporales
+    const absorbe = Math.min(y.temp, -d);
+    cambios.temp = y.temp - absorbe;
+    cambios.vida = rango(y.vida + d + absorbe, 0, y.vidaMax);
+  } else {
+    cambios.vida = rango(y.vida + d, 0, y.vidaMax);
+    if (y.vida === 0 && cambios.vida > 0) { cambios.exitos = 0; cambios.fallos = 0; }
+  }
+  cambiar(cambios); pintarHoja();
+}
 const cantidad = () => Math.max(1, ent($("#hCant").value, 1));
 
 $$("[data-hp]").forEach((b) => { b.onclick = () => ajustarVida(+b.dataset.hp); });
 $("#bDano").onclick = () => ajustarVida(-cantidad());
 $("#bCura").onclick = () => ajustarVida(cantidad());
-$("#hNombre").onchange = (e) => {
-  cambiar({ nombre: e.target.value.trim() || S.yo.nombre }); pintarHoja();
-  updateDoc(refFicha(S.yo.id), { nombre: S.yo.nombre }).catch(() => {});
-};
-$("#hClase").onchange = (e) => cambiar({ clase: e.target.value.trim() });
-$("#hMax").onchange = (e) => {
-  const vidaMax = Math.max(1, ent(e.target.value, S.yo.vidaMax));
-  cambiar({ vidaMax, vida: Math.min(S.yo.vida, vidaMax) }); pintarHoja();
-};
-$("#hMod").onchange = (e) => cambiar({ mod: Math.max(0, ent(e.target.value, 0)) });
-$("#hNota").onchange = (e) => cambiar({ nota: e.target.value.trim() });
-$("#hCap").onchange = (e) => cambiar({ capacidades: e.target.value.trim() });
-$("#hIntel").onchange = (e) => cambiar({ intel: rango(ent(e.target.value, 10), 1, 30) });
+
+$("#cHoja").addEventListener("change", (e) => {
+  const t = e.target, y = S.yo;
+  if (!y) return;
+  if (t.dataset.salv || t.dataset.hab) {
+    const campo = t.dataset.salv ? "salv" : "hab", clave = t.dataset.salv || t.dataset.hab;
+    const resto = y[campo].filter((k) => k !== clave);
+    cambiar({ [campo]: t.checked ? [...resto, clave] : resto });
+  } else if (t.dataset.muerte) {
+    cambiar({ [t.dataset.muerte]: t.checked ? +t.dataset.n : +t.dataset.n - 1 });
+  } else if (t.dataset.h) {
+    const [campo, sub] = t.dataset.h.split(".");
+    const valor = t.type === "number" ? ent(t.value, 0) : t.value.trim();
+    if (sub) cambiar({ [campo]: { ...y[campo], [sub]: valor } });
+    else if (campo === "nombre") {
+      cambiar({ nombre: valor || y.nombre });
+      updateDoc(refFicha(y.id), { nombre: y.nombre }).catch(() => {});
+    } else cambiar({ [campo]: valor });
+    if (campo === "vidaMax") cambiar({ vida: Math.min(y.vida, y.vidaMax) });
+    if (campo === "attr") cambiar({ mod: modDe(y.attr.des), intel: y.attr.int });
+  } else return;
+  pintarHoja();
+});
 
 /* ---------- Dados ---------- */
 function syncModo() {
@@ -410,7 +465,6 @@ async function tirar({ d, n, mod, modo, texto }) {
   bloquearDados(true);
   const codigo = S.codigo, autor = S.yo.nombre;
   try {
-    mod = Math.max(0, mod);
     const adv = d === 20 && n === 1 && modo !== "normal";
     const { valores: dados, en3d } = await lanzar(adv ? 2 : n, d, adv ? COLOR_VENTAJA : COLOR_DADO);
     const usado = adv ? (modo === "ventaja" ? Math.max(...dados) : Math.min(...dados)) : dados.reduce((a, b) => a + b, 0);
@@ -425,11 +479,10 @@ async function tirar({ d, n, mod, modo, texto }) {
       await new Promise((ok) => setTimeout(ok, RETRASO));
     }
     await publicarTirada(codigo, { autor, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit });
-    return { total, crit };
+    return { total, crit, dado: usado };
   } finally { bloquearDados(false); }
 }
 
-$$("[data-insp]").forEach((b) => { b.onclick = () => { cambiar({ inspiracion: Math.max(0, (S.yo.inspiracion || 0) + +b.dataset.insp) }); pintarHoja(); }; });
 $("#bInsp").onclick = () => {
   if (ocupado || !(S.yo.inspiracion > 0)) return;
   cambiar({ inspiracion: S.yo.inspiracion - 1 }); pintarHoja();
@@ -443,13 +496,22 @@ $("#bIni").onclick = async () => {
   const yo = S.yo;
   const r = await tirar({ d: 20, n: 1, mod: yo.mod, modo: "normal", texto: `Iniciativa (1d20${modTxt(yo.mod)})` });
   if (!r || S.yo !== yo) return;
-  cambiar({ iniciativa: r.total }); pintarHoja();
+  cambiar({ iniciativa: r.total, d20: r.dado }); pintarHoja();
+  // Si recarga la página, vuelve con este turno y no con el de entrada.
+  guardarEntrada(yo.id, { dado: r.dado, mod: yo.mod, total: r.total, crit: r.crit, publicada: true });
 };
 
 /* ---------- Tiempo real: jugadores e historial ---------- */
+const pasivaDe = (j) => (j.attr ? Math.max(0, 10 + modDe(j.attr.sab) + (j.hab?.includes("percepcion") ? j.comp : 0)) : "–");
+
 function pintarJugadores(snap) {
-  const orden = (j) => (j.rol === "dm" ? Infinity : j.iniciativa ?? -Infinity);
-  const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => orden(b) - orden(a) || String(a.nombre).localeCompare(b.nombre));
+  // Prioridad: 20 natural, luego mayor resultado y, en empate, mayor dado.
+  const clave = (j) => [j.rol === "dm" ? 1 : 0, j.d20 === 20 ? 1 : 0, j.iniciativa ?? -1, j.d20 ?? 0];
+  const comparar = (a, b) => {
+    const x = clave(a), y = clave(b), i = x.findIndex((v, k) => v !== y[k]);
+    return i < 0 ? String(a.nombre).localeCompare(b.nombre) : y[i] - x[i];
+  };
+  const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(comparar);
   S.jugadores = arr;
   const turnos = arr.filter((j) => j.rol !== "dm" && j.iniciativa != null);
   const pos = turnos.findIndex((j) => j.id === S.yo?.id);
@@ -464,8 +526,8 @@ function pintarJugadores(snap) {
     const pct = rango((j.vida / j.vidaMax) * 100, 0, 100);
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
     return `<li class="jug${mio}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong>
-      <small>${esc([j.clase, j.intel ? `INT ${j.intel}` : ""].filter(Boolean).join(" · "))}</small>${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
-      <span class="pv">${j.vida}/${j.vidaMax}<small>Inspiración ${j.inspiracion || 0}</small>${S.yo?.rol === "dm" ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${j.d20 === 20 ? `<small class="critico">★ 20 natural: actúa primero</small>` : ""}${S.yo?.rol === "dm" ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Velocidad ${esc(j.vel ?? "–")} pies</small>` : ""}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <span class="pv">${j.vida}/${j.vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${S.yo?.rol === "dm" ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
 
@@ -568,16 +630,16 @@ function pintarEscena(snap) {
   if (ok) img.src = e.url; else img.removeAttribute("src");
 }
 
-const estadoEn = (pct) => pct <= 0 ? "Derrotado" : pct <= 30 ? "Muy malherido" : pct <= 60 ? "Malherido" : pct < 100 ? "Herido" : "Ileso";
 function pintarEnemigos(snap) {
   S.monstruos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   if (!S.arrastre) pintarFichas();
   const dm = S.yo?.rol === "dm";
   const lista = dm ? S.monstruos : S.monstruos.filter((m) => m.visible);
+  $("#notaEnemigos").hidden = dm || !lista.length;
   $("#enemigos").innerHTML = lista.length ? lista.map((m) => {
+    if (!dm) return `<li class="mon"><strong>${esc(m.nombre)}</strong></li>`;
     const pct = rango((m.hp / m.hpMax) * 100, 0, 100);
     const barra = `<div class="barra-vida" data-e="${pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto"}"><i style="width:${pct}%"></i></div>`;
-    if (!dm) return `<li class="mon"><strong>${esc(m.nombre)}</strong><small>${estadoEn(pct)}</small>${barra}</li>`;
     return `<li class="mon${m.visible ? "" : " oculto"}" data-id="${esc(m.id)}"><strong>${esc(m.nombre)}</strong>
       <small>CA ${esc(m.ca)}. HP ${m.hp}/${m.hpMax}${m.nota ? ". " + esc(m.nota) : ""}${m.visible ? "" : ". Oculto a los jugadores"}</small>${barra}
       <div class="ctrl">
@@ -634,7 +696,7 @@ function pintarFichas() {
   const lista = S.fichas.filter((f) => f.tipo === "jugador" || S.monstruos.some((m) => m.id === f.id && (dm || m.visible)));
   $("#fichas").innerHTML = lista.map((f) => {
     const m = S.monstruos.find((x) => x.id === f.id), mia = f.id === S.yo?.id, mov = dm || mia;
-    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre)}"
+    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre)}"
       style="left:${((rango(f.x, 0, COLS - 1) + .5) * 100) / COLS}%;top:${((rango(f.y, 0, S.filas - 1) + .5) * 100) / S.filas}%">${esc(iniciales(f.nombre))}</div>`;
   }).join("");
 }

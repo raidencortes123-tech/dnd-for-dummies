@@ -135,6 +135,7 @@ h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
 .mini{min-height:36px;padding:.2rem .65rem;font-size:.95rem}
 #enemigos{max-height:420px;overflow-y:auto}
 .jug .nota-j{font-style:italic}
+.jug small.critico{color:var(--oro);font-weight:700}
 
 #mapa{display:block;width:auto;height:auto;max-width:100%;max-height:70vh}
 .tablero{position:relative;width:fit-content;max-width:100%;margin:.6rem auto 0;overflow:hidden;background:#0c1124;border:2px solid var(--bronce);border-radius:var(--r)}
@@ -196,6 +197,38 @@ h3{margin:0 0 .5rem;font:700 1.15rem var(--serif);color:var(--oro)}
 /* Sesión de jugador que llegó por enlace: sin opciones de DM */
 body.invitado .solo-inicio-dm{display:none}
 #cEscena{scroll-margin-top:.5rem}
+
+/* Hoja de personaje */
+.hoja{column-gap:.8rem}
+@media(min-width:900px){.hoja{columns:2}}
+details{break-inside:avoid;margin-bottom:.8rem;min-width:0;padding:0 .8rem;border:1px solid var(--borde);border-radius:12px;background:#0c112466}
+details[open]{padding-bottom:.8rem}
+summary{min-height:44px;padding:.6rem 0;cursor:pointer;font:700 1.15rem var(--serif);color:var(--oro)}
+details[open]>summary{margin-bottom:.5rem;border-bottom:1px solid var(--borde)}
+fieldset{min-width:0;margin:0 0 .7rem;padding:.4rem .7rem;border:1px solid var(--borde);border-radius:10px}
+legend{padding:0 .3rem;color:var(--oro);font-size:.95rem}
+abbr{text-decoration:none}
+.attrs{display:grid;gap:.5rem;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:.7rem}
+.attrs label{margin:0;text-align:center}
+.attrs abbr{font:700 1rem var(--serif);color:var(--oro)}
+.attrs input{text-align:center;padding:.5rem .2rem}
+.attrs output{display:block;margin-top:.2rem;font:700 1.4rem var(--serif);color:var(--perg)}
+.pasiva b{display:block;font:700 1.6rem var(--serif);color:var(--oro)}
+.competencias{display:grid;gap:0 1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.grupos{align-items:start}
+.comp{display:flex;align-items:center;gap:.5rem;min-height:36px;margin:0;color:var(--perg);cursor:pointer}
+.comp input,.muerte input{flex:none;width:1.15rem;height:1.15rem;margin:0;accent-color:var(--bronce)}
+.comp span{flex:1;min-width:0}
+.comp output{font:700 1.1rem var(--serif);color:var(--perg2)}
+.comp input:checked~span,.comp input:checked~output{color:var(--oro);font-weight:700}
+.muertes{margin:.3rem 0 .8rem}
+.muerte{display:flex;align-items:center;gap:.7rem;min-height:36px}
+.muerte span{width:4rem}
+.muerte input[data-muerte="fallos"]{accent-color:var(--dano)}
+.muerte input[data-muerte="exitos"]{accent-color:var(--cura)}
+.monedas{display:grid;gap:.4rem;grid-template-columns:repeat(5,minmax(0,1fr))}
+.monedas label{text-align:center}
+.monedas input{text-align:center;padding:.5rem .1rem}
 
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
