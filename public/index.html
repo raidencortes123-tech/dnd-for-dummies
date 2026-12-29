@@ -105,6 +105,8 @@
       </div>
     </div>
 
+    <div id="alertaOportunidad" class="oa-zona" aria-live="assertive" hidden></div>
+
     <div class="rejilla">
       <section class="tarjeta ancha solo-dm" id="cDm" hidden>
         <h2>Panel del DM</h2>
@@ -191,6 +193,9 @@
           <p class="pv-grande">Iniciativa <b id="hIni">–</b> <span class="nota" id="hTurno"></span></p>
           <p class="nota">Modificador de iniciativa (por Destreza): <b id="hModIni">+0</b></p>
           <p class="nota">Mov: <b id="hMov">30/30 ft</b> <span id="hDiag"></span></p>
+          <div class="acciones" id="jTurnoAcc" hidden>
+            <button class="btn primario" id="bTerminarTurno" type="button">Terminar turno</button>
+          </div>
           <div class="insp">
             <span>Inspiración</span>
             <b id="hInsp">0</b>
@@ -327,6 +332,10 @@
       <section class="tarjeta ancha" id="cEscena">
         <h2 id="escTitulo">Escena</h2>
         <p class="turno-banner" id="turnoEscena" aria-live="polite" hidden></p>
+        <div class="acciones oa-escena-acciones" id="jTurnoMapaAcc" hidden>
+          <button class="btn primario mini" id="bTerminarTurnoMapa" type="button">Terminar turno</button>
+        </div>
+        <div id="alertaOportunidadMapa" class="oa-zona" aria-live="assertive" hidden></div>
         <p class="vacio" id="escVacio">Todavía no hay mapa en la escena.</p>
         <div class="tablero" id="tablero" hidden><img id="mapa" alt="Mapa de la escena actual" referrerpolicy="no-referrer"><div class="fichas" id="fichas"></div></div>
       </section>

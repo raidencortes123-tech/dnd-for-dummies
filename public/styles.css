@@ -274,6 +274,21 @@ abbr{text-decoration:none}
 .mesa-vel{display:inline-flex;align-items:center;gap:.35rem;margin:0 0 .35rem;font-size:.9rem;color:var(--perg2)}
 .mesa-vel .vel-in{width:4rem;min-height:32px;padding:.15rem .3rem;font-size:.92rem}
 
+/* Ataques de oportunidad y turnos en jugador */
+.oa-zona{display:grid;gap:.5rem;margin:.5rem 0 .85rem}
+.oa-alerta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem 1rem;
+  padding:.7rem .9rem;border:1px solid var(--dano);border-left:4px solid var(--oro);border-radius:12px;
+  background:linear-gradient(180deg,#331c2b,#1b1428);box-shadow:0 6px 20px #0008}
+.oa-alerta-txt{flex:1;min-width:200px}
+.oa-alerta-txt strong{display:block;color:var(--oro)}
+.oa-alerta-txt small{display:block;color:var(--perg)}
+.oa-alerta .acciones{margin-top:0}
+.oa-escena-acciones{margin:0 0 .65rem}
+.tir.oportunidad{border-color:var(--dano);background:#1b1122}
+.tir.oportunidad .tot{color:var(--dano)}
+.tir.evento{border-color:var(--magia)}
+.tir.evento .tot{color:var(--magia);font-size:1.35rem}
+
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }

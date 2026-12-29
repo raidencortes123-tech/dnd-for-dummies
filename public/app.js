@@ -84,13 +84,53 @@ function calcularSaldoTrasCambioVelocidad(entidad, newSpeed, combatActive) {
   if (newSpeed < prevSpeed) return Math.min(prevMov, newSpeed);
   return prevMov >= prevSpeed ? newSpeed : prevMov;
 }
+const distanciaChebyshev = (x1, y1, x2, y2) => Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+const sonAdyacentes = (x1, y1, x2, y2) => distanciaChebyshev(x1, y1, x2, y2) <= 1;
+
+// Detecta oponentes vivos que pasan de estar adyacentes (<= 1 casilla) a quedar fuera de alcance.
+function detectarProvocacionesOportunidad({
+  moverId, esCriatura, moverNombre, moverVisible = true, origX, origY, destX, destY,
+  jugadores, monstruos, fichas, cols = COLS, filas = S.filas
+}) {
+  if (origX === destX && origY === destY) return [];
+  if (esCriatura && !moverVisible) return [];
+  const fichaPorId = new Map((fichas || []).map((f) => [f.id, f]));
+  const oponentes = esCriatura
+    ? (jugadores || []).filter((j) => j.rol !== "dm" && ent(j.vida, 1) > 0)
+    : (monstruos || []).filter((m) => m.visible !== false && ent(m.hp, 1) > 0);
+  const pos = (f) => ({
+    x: rango(ent(f?.x, 0), 0, cols - 1),
+    y: rango(ent(f?.y, 0), 0, filas - 1)
+  });
+  const alertas = [];
+  for (const opp of oponentes) {
+    if (opp.id === moverId) continue;
+    const f = fichaPorId.get(opp.id);
+    if (!f) continue;
+    const p = pos(f);
+    if (sonAdyacentes(origX, origY, p.x, p.y) && !sonAdyacentes(destX, destY, p.x, p.y)) {
+      alertas.push({
+        id: rid(),
+        attackerId: opp.id,
+        attackerName: opp.nombre || (esCriatura ? "Aventurero" : "Criatura"),
+        attackerRole: esCriatura ? "jugador" : "criatura",
+        targetId: moverId,
+        targetName: moverNombre || (esCriatura ? "Criatura" : "Aventurero"),
+        reactionUsedAtTrigger: Boolean(opp.reactionUsed),
+        ts: Date.now()
+      });
+    }
+  }
+  return alertas;
+}
 function normalizarMesa(data) {
   const d = data && typeof data === "object" ? data : {};
   return {
     ...d,
     combatActive: Boolean(d.combatActive),
     turnOrder: Array.isArray(d.turnOrder) ? d.turnOrder.map(String).filter(Boolean) : [],
-    activeTurnId: typeof d.activeTurnId === "string" && d.activeTurnId ? d.activeTurnId : null
+    activeTurnId: typeof d.activeTurnId === "string" && d.activeTurnId ? d.activeTurnId : null,
+    opportunityAlerts: Array.isArray(d.opportunityAlerts) ? d.opportunityAlerts.filter((a) => a && typeof a === "object" && a.id) : []
   };
 }
 
@@ -166,6 +206,7 @@ function normalizar(raw) {
     speedFt,
     vel: speedFt,
     diagonalStepsUsed: Math.max(0, ent(p.diagonalStepsUsed, 0)),
+    reactionUsed: Boolean(p.reactionUsed),
     vidaMax,
     vida,
     temp: Math.max(0, ent(p.temp, 0)),
@@ -512,6 +553,7 @@ async function entrar(p) {
     const d20 = p.d20 === null || p.d20 === undefined ? null : rango(ent(p.d20, 1), 1, 20);
     let movementRemainingFt = base.speedFt;
     let diagonalStepsUsed = 0;
+    let reactionUsed = false;
     if (S.mesa.combatActive) {
       const prev = await getDoc(refJug(base.id)).catch(() => null);
       if (prev?.exists()) {
@@ -522,9 +564,12 @@ async function entrar(p) {
         if (typeof pd.diagonalStepsUsed === "number") {
           diagonalStepsUsed = Math.max(0, ent(pd.diagonalStepsUsed, 0));
         }
+        if (typeof pd.reactionUsed === "boolean") {
+          reactionUsed = pd.reactionUsed;
+        }
       }
     }
-    S.yo = { ...base, rol: "jugador", iniciativa, d20, movementRemainingFt, diagonalStepsUsed };
+    S.yo = { ...base, rol: "jugador", iniciativa, d20, movementRemainingFt, diagonalStepsUsed, reactionUsed };
     persistirLocal();
     try {
       await escribirJugador();
@@ -570,6 +615,7 @@ function datosPublicos() {
   const d20 = S.yo.d20 === null || S.yo.d20 === undefined ? null : rango(ent(S.yo.d20, 1), 1, 20);
   const movementRemainingFt = rango(ent(S.yo.movementRemainingFt, y.speedFt), 0, y.speedFt);
   const diagonalStepsUsed = Math.max(0, ent(S.yo.diagonalStepsUsed, 0));
+  const reactionUsed = Boolean(S.yo.reactionUsed);
   const datos = {
     nombre: y.nombre || "Aventurero",
     clase: y.clase,
@@ -582,6 +628,7 @@ function datosPublicos() {
     speedFt: y.speedFt,
     movementRemainingFt,
     diagonalStepsUsed,
+    reactionUsed,
     nota: y.nota,
     inspiracion: y.inspiracion,
     intel: y.intel,
@@ -593,7 +640,7 @@ function datosPublicos() {
 }
 function persistirLocal() {
   if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
-  const { iniciativa, d20, movementRemainingFt, diagonalStepsUsed, ...p } = normalizar(S.yo); // el estado de mesa/combate no se guarda en la plantilla local
+  const { iniciativa, d20, movementRemainingFt, diagonalStepsUsed, reactionUsed, ...p } = normalizar(S.yo); // el estado de mesa/combate no se guarda en la plantilla local
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
   guardar(LS.pers, l); guardar(LS.ult, p.id);
@@ -812,7 +859,12 @@ async function lanzar(n, d, color) {
 const publicarTirada = (codigo, datos) =>
   addDoc(collection(db, "mesas", codigo, "tiradas"), { ...datos, ts: serverTimestamp() }).catch(errorRed);
 
-function bloquearDados(v) { ocupado = v; ["#bTirar", "#bIni"].forEach((s) => { $(s).disabled = v; }); $("#bInsp").disabled = v || !(S.yo?.inspiracion > 0); }
+function bloquearDados(v) {
+  ocupado = v;
+  ["#bTirar", "#bIni"].forEach((s) => { $(s).disabled = v; });
+  $("#bInsp").disabled = v || !(S.yo?.inspiracion > 0);
+  $$("[data-oa-lanzar]").forEach((b) => { b.disabled = v; });
+}
 
 async function tirar({ d, n, mod, modo, texto, autor: otro }) {
   if (ocupado) return null;
@@ -909,12 +961,17 @@ function pintarCombate() {
 
   const bannerMesa = $("#estadoCombateMesa");
   const bannerEscena = $("#turnoEscena");
+  const esMio = !dm && activeId === S.yo?.id;
+  const mostrarBtnTurno = Boolean(esMio && activa && hayParticipantes && ordenBase.length > 0);
+  ["#jTurnoAcc", "#jTurnoMapaAcc"].forEach((s) => { const el = $(s); if (el) el.hidden = !mostrarBtnTurno; });
+  ["#bTerminarTurno", "#bTerminarTurnoMapa"].forEach((s) => { const b = $(s); if (b) b.disabled = combateOcupado || !mostrarBtnTurno; });
+
   if (!activa && !activeId) {
     bannerMesa.hidden = true;
     bannerEscena.hidden = true;
+    pintarOportunidad();
     return;
   }
-  const esMio = !dm && activeId === S.yo?.id;
   const clase = "turno-banner" + (activa ? (esMio ? " mio" : "") : " pausa");
   bannerMesa.hidden = false;
   bannerMesa.className = clase;
@@ -933,7 +990,113 @@ function pintarCombate() {
   } else {
     bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo}${movActivoTxt} · Movimiento en el mapa bloqueado hasta tu turno.`;
   }
+  pintarOportunidad();
 }
+
+function alertasVisiblesOportunidad() {
+  if (!S.mesa?.combatActive || !S.yo) return [];
+  const alertas = S.mesa.opportunityAlerts || [];
+  if (S.yo.rol === "dm") return alertas.filter((a) => a.attackerRole === "criatura");
+  return alertas.filter((a) => a.attackerRole === "jugador" && a.attackerId === S.yo.id);
+}
+function pintarOportunidad() {
+  const zonas = [$("#alertaOportunidad"), $("#alertaOportunidadMapa")].filter(Boolean);
+  if (!zonas.length) return;
+  const visibles = alertasVisiblesOportunidad();
+  if (!visibles.length) {
+    zonas.forEach((z) => { z.hidden = true; z.innerHTML = ""; });
+    return;
+  }
+  const html = visibles.map((a) => {
+    const atacante = participantePorId(a.attackerId);
+    const gastada = atacante ? Boolean(atacante.reactionUsed) : Boolean(a.reactionUsedAtTrigger);
+    const accion = gastada
+      ? `<span class="nota">Reacción ya gastada en esta ronda</span>`
+      : `<button class="btn primario mini" type="button" data-oa-lanzar="${esc(a.id)}"${ocupado ? " disabled" : ""}>⚡ Lanzar reacción (1d20)</button>`;
+    return `<div class="oa-alerta" role="status">
+      <div class="oa-alerta-txt">
+        <strong>⚡ Ataque de oportunidad</strong>
+        <span>${esc(a.targetName)} salió del alcance de <strong>${esc(a.attackerName)}</strong>.</span>
+      </div>
+      <div class="ctrl">
+        ${accion}
+        <button class="btn sec mini" type="button" data-oa-cerrar="${esc(a.id)}">Cerrar</button>
+      </div>
+    </div>`;
+  }).join("");
+  zonas.forEach((z) => { z.hidden = false; z.innerHTML = html; });
+}
+async function registrarProvocacionesOportunidad(alertasOA) {
+  if (!alertasOA.length || !S.codigo) return;
+  const prev = S.mesa?.opportunityAlerts || [];
+  const filtradas = prev.filter((a) => !alertasOA.some((n) => n.attackerId === a.attackerId && n.targetId === a.targetId));
+  const proximas = [...filtradas, ...alertasOA].slice(-8);
+  if (S.mesa) S.mesa.opportunityAlerts = proximas;
+  pintarOportunidad();
+  const nombres = alertasOA.map((a) => a.attackerName).join(", ");
+  aviso(`⚡ ¡Ataque de oportunidad provocado! ${nombres} puede(n) reaccionar.`, 4500);
+  await Promise.all([
+    updateDoc(doc(db, "mesas", S.codigo), { opportunityAlerts: proximas }),
+    ...alertasOA.map((a) => publicarTirada(S.codigo, {
+      autor: a.attackerName,
+      texto: `Ataque de oportunidad vs ${a.targetName}`,
+      detalle: `${a.targetName} salió del alcance de ${a.attackerName} (5 ft)${a.reactionUsedAtTrigger ? " · Reacción ya gastada" : ""}`,
+      total: "⚡",
+      crit: "oportunidad"
+    }))
+  ]);
+}
+async function quitarAlertaOportunidad(alertId) {
+  if (!S.codigo || !S.mesa) return;
+  const proximas = (S.mesa.opportunityAlerts || []).filter((a) => a.id !== alertId);
+  S.mesa.opportunityAlerts = proximas;
+  pintarOportunidad();
+  await updateDoc(doc(db, "mesas", S.codigo), { opportunityAlerts: proximas });
+}
+async function lanzarReaccionOportunidad(alertId) {
+  if (!S.codigo || !S.mesa || ocupado) return;
+  const alerta = (S.mesa.opportunityAlerts || []).find((a) => a.id === alertId);
+  if (!alerta) return;
+  if (S.yo?.rol !== "dm" && (alerta.attackerRole !== "jugador" || alerta.attackerId !== S.yo?.id)) return;
+  const atacante = participantePorId(alerta.attackerId);
+  if (atacante?.reactionUsed) {
+    aviso(`${alerta.attackerName} ya gastó su reacción en esta ronda.`);
+    return;
+  }
+  const esCriatura = alerta.attackerRole === "criatura";
+  if (esCriatura) {
+    const m = S.monstruos.find((x) => x.id === alerta.attackerId);
+    if (m) m.reactionUsed = true;
+  } else if (S.yo?.id === alerta.attackerId) {
+    S.yo.reactionUsed = true;
+    const jDoc = S.jugadores.find((x) => x.id === S.yo.id);
+    if (jDoc) jDoc.reactionUsed = true;
+  }
+  await Promise.all([
+    esCriatura
+      ? updateDoc(doc(db, "mesas", S.codigo, "monstruos", alerta.attackerId), { reactionUsed: true }).catch(ignoraFaltante)
+      : updateDoc(refJug(alerta.attackerId), { reactionUsed: true }).catch(ignoraFaltante),
+    quitarAlertaOportunidad(alertId)
+  ]);
+  await tirar({
+    d: 20,
+    n: 1,
+    mod: 0,
+    modo: "normal",
+    texto: `Ataque de oportunidad vs ${alerta.targetName} (Reacción)`,
+    autor: alerta.attackerName
+  });
+}
+["#alertaOportunidad", "#alertaOportunidadMapa"].forEach((sel) => {
+  const zona = $(sel);
+  if (!zona) return;
+  zona.addEventListener("click", (e) => {
+    const bLanzar = e.target.closest("[data-oa-lanzar]");
+    const bCerrar = e.target.closest("[data-oa-cerrar]");
+    if (bLanzar) lanzarReaccionOportunidad(bLanzar.dataset.oaLanzar).catch(errorRed);
+    else if (bCerrar) quitarAlertaOportunidad(bCerrar.dataset.oaCerrar).catch(errorRed);
+  });
+});
 
 let syncCombateEnCurso = false;
 async function sincronizarOrdenCombate() {
@@ -996,11 +1159,18 @@ function payloadMovimiento(entidad, soloSiFalta) {
       : speedFt,
     diagonalStepsUsed: soloSiFalta && typeof entidad.diagonalStepsUsed === "number"
       ? Math.max(0, ent(entidad.diagonalStepsUsed, 0))
-      : 0
+      : 0,
+    reactionUsed: soloSiFalta && typeof entidad.reactionUsed === "boolean"
+      ? entidad.reactionUsed
+      : false
   };
 }
 async function reiniciarMovimientos(soloSiFalta = false) {
-  const necesitaReset = (e) => !soloSiFalta || typeof e.movementRemainingFt !== "number" || typeof e.diagonalStepsUsed !== "number" || typeof e.speedFt !== "number";
+  const necesitaReset = (e) => !soloSiFalta
+    || typeof e.movementRemainingFt !== "number"
+    || typeof e.diagonalStepsUsed !== "number"
+    || typeof e.speedFt !== "number"
+    || typeof e.reactionUsed !== "boolean";
   const jugs = S.jugadores.filter((j) => j.rol !== "dm" && necesitaReset(j));
   const mons = S.monstruos.filter(necesitaReset);
   await Promise.all([
@@ -1029,7 +1199,8 @@ $("#bCombateToggle").onclick = async () => {
     const esInicioNuevo = !S.mesa?.activeTurnId || !orden.includes(S.mesa.activeTurnId);
     const activeTurnId = esInicioNuevo ? orden[0] : S.mesa.activeTurnId;
     await reiniciarMovimientos(!esInicioNuevo);
-    await updateDoc(doc(db, "mesas", S.codigo), { combatActive: true, turnOrder: orden, activeTurnId });
+    const extra = esInicioNuevo ? { opportunityAlerts: [] } : {};
+    await updateDoc(doc(db, "mesas", S.codigo), { combatActive: true, turnOrder: orden, activeTurnId, ...extra });
     aviso(esInicioNuevo ? `Combate iniciado. Turno de ${nombreTurnoVisible(activeTurnId)}.` : "Combate reanudado.");
   } catch (err) {
     errorRed(err);
@@ -1038,23 +1209,51 @@ $("#bCombateToggle").onclick = async () => {
   }
 };
 
-$("#bSigTurno").onclick = async () => {
-  if (S.yo?.rol !== "dm" || !S.codigo || combateOcupado) return;
+async function avanzarTurnoCombate({ actorNombre = null, registrarHistorial = false } = {}) {
+  if (!S.codigo || combateOcupado) return;
   const orden = construirTurnOrder();
   if (!orden.length) return aviso("No hay participantes en el orden de turnos.");
   combateOcupado = true;
+  pintarCombate();
   try {
     const idx = orden.indexOf(S.mesa?.activeTurnId);
     const nextId = orden[idx >= 0 ? (idx + 1) % orden.length : 0];
     await restaurarTurnoParticipante(nextId);
     await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: nextId });
-    aviso(`Turno de ${nombreTurnoVisible(nextId)}.`);
+    const nombreSig = nombreTurnoVisible(nextId);
+    if (registrarHistorial && actorNombre) {
+      await publicarTirada(S.codigo, {
+        autor: actorNombre,
+        texto: "terminó su turno",
+        detalle: `Siguiente turno: ${nombreSig}`,
+        total: "⏭️",
+        crit: "evento"
+      });
+      aviso(`Has terminado tu turno. Turno de ${nombreSig}.`);
+    } else {
+      aviso(`Turno de ${nombreSig}.`);
+    }
   } catch (err) {
     errorRed(err);
   } finally {
     combateOcupado = false;
+    pintarCombate();
   }
+}
+
+$("#bSigTurno").onclick = () => {
+  if (S.yo?.rol !== "dm") return;
+  avanzarTurnoCombate();
 };
+["#bTerminarTurno", "#bTerminarTurnoMapa"].forEach((sel) => {
+  const b = $(sel);
+  if (b) {
+    b.onclick = () => {
+      if (!S.yo || S.yo.rol === "dm" || !S.mesa?.combatActive || S.mesa.activeTurnId !== S.yo.id) return;
+      avanzarTurnoCombate({ actorNombre: S.yo.nombre || "Aventurero", registrarHistorial: true });
+    };
+  }
+});
 
 $("#bReiniciarRonda").onclick = async () => {
   if (S.yo?.rol !== "dm" || !S.codigo || combateOcupado) return;
@@ -1064,7 +1263,7 @@ $("#bReiniciarRonda").onclick = async () => {
   try {
     const firstId = orden[0] ?? null;
     await reiniciarMovimientos(false);
-    await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: firstId });
+    await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: firstId, opportunityAlerts: [] });
     aviso(firstId ? `Ronda reiniciada. Turno de ${nombreTurnoVisible(firstId)}.` : "Ronda reiniciada.");
   } catch (err) {
     errorRed(err);
@@ -1095,6 +1294,10 @@ function pintarJugadores(snap) {
     if (typeof yoDoc.diagonalStepsUsed === "number") {
       const d = Math.max(0, ent(yoDoc.diagonalStepsUsed, 0));
       if (d !== S.yo.diagonalStepsUsed) { S.yo.diagonalStepsUsed = d; refrescar = true; }
+    }
+    if (typeof yoDoc.reactionUsed === "boolean" && yoDoc.reactionUsed !== Boolean(S.yo.reactionUsed)) {
+      S.yo.reactionUsed = yoDoc.reactionUsed;
+      refrescar = true;
     }
     if (refrescar) pintarHoja();
   }
@@ -1144,7 +1347,7 @@ function pintarMesa() {
       const vel = velocidadDe(j), mov = rango(ent(j.movementRemainingFt, vel), 0, vel);
       const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
       const diagTxt = diag > 0 ? ` · ${diag} diag.` : "";
-      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov: ${mov}/${vel} ft${diagTxt}` : (esTurno ? ` · Mov: ${mov}/${vel} ft` : "")}</small>${critico(j)}</div>${dm ? `<span class="pv"><label class="mesa-vel">Vel. <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(j.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(j.nombre)} en pies"> ft</label><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
+      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov: ${mov}/${vel} ft${diagTxt}` : (esTurno || S.mesa?.combatActive ? ` · Mov: ${mov}/${vel} ft` : "")}</small>${critico(j)}</div>${dm ? `<span class="pv"><label class="mesa-vel">Vel. <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(j.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(j.nombre)} en pies"> ft</label><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
     }
     const vidaMax = Math.max(1, ent(j.vidaMax, 10));
     const vida = rango(ent(j.vida, vidaMax), 0, vidaMax);
@@ -1154,7 +1357,7 @@ function pintarMesa() {
     const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
     const diagTxt = diag > 0 ? ` (${diag} diag.)` : "";
     return `<li class="jug${mio}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong>
-      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} ft · Mov: ${mov}/${vel} ft${diagTxt}</small>` : (mio || esTurno ? `<small>Mov: ${mov}/${vel} ft${diagTxt}</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} ft · Mov: ${mov}/${vel} ft${diagTxt}</small>` : (mio || S.mesa?.combatActive ? `<small>Mov: ${mov}/${vel} ft${diagTxt}</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
       <span class="pv">${vida}/${vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
@@ -1375,7 +1578,7 @@ $("#fMon").addEventListener("submit", async (e) => {
     await Promise.all(nombres.map(async (nom, i) => {
       const r = await addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
         nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)),
-        speedFt, vel: speedFt, movementRemainingFt: speedFt, diagonalStepsUsed: 0,
+        speedFt, vel: speedFt, movementRemainingFt: speedFt, diagonalStepsUsed: 0, reactionUsed: false,
         nota: f.get("nota").trim(), visible: true, orden: t0 + i
       });
       const n = n0 + i;
@@ -1531,6 +1734,19 @@ async function soltar(e) {
 
     const nuevoSaldo = Math.max(0, restante - costo);
     const nuevasDiag = prevDiag + diag;
+    const alertasOA = detectarProvocacionesOportunidad({
+      moverId: id,
+      esCriatura,
+      moverNombre: sujeto?.nombre,
+      moverVisible: !esCriatura || sujeto?.visible !== false,
+      origX,
+      origY,
+      destX: x,
+      destY: y,
+      jugadores: S.jugadores,
+      monstruos: S.monstruos,
+      fichas: S.fichas
+    });
     aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, f, x, y, nuevoSaldo, nuevasDiag);
 
     try {
@@ -1540,6 +1756,7 @@ async function soltar(e) {
           ? updateDoc(doc(db, "mesas", S.codigo, "monstruos", id), { movementRemainingFt: nuevoSaldo, diagonalStepsUsed: nuevasDiag })
           : updateDoc(refJug(id), { movementRemainingFt: nuevoSaldo, diagonalStepsUsed: nuevasDiag })
       ]);
+      if (alertasOA.length) await registrarProvocacionesOportunidad(alertasOA);
     } catch (err) {
       aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, f, origX, origY, restante, prevDiag);
       errorRed(err);
