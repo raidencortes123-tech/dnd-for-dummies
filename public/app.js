@@ -870,7 +870,7 @@ function pintarCombate() {
   } else if (esMio) {
     bannerEscena.textContent = "⚔️ Combate activo · ¡Es tu turno! Puedes mover tu ficha en el mapa.";
   } else if (dm) {
-    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · El DM mantiene control de todas las fichas.`;
+    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · Enemigos fuera de turno bloqueados (pausa el combate para mover libremente).`;
   } else {
     bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · Movimiento en el mapa bloqueado hasta tu turno.`;
   }
@@ -1249,11 +1249,16 @@ async function crearFicha() {
     else await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre, x: azar(6), y: 0 });
   } catch (err) { errorJugador(err, "colocar tu ficha en el mapa"); }
 }
+const esEnemigo = (id) => S.fichas.find((x) => x.id === id)?.tipo === "enemigo" || S.monstruos.some((m) => m.id === id);
 function puedeMoverFicha(id) {
   if (!S.yo) return false;
-  if (S.yo.rol === "dm") return true;
+  const activa = Boolean(S.mesa?.combatActive);
+  if (S.yo.rol === "dm") {
+    if (!activa) return true;
+    return esEnemigo(id) ? id === S.mesa.activeTurnId : true;
+  }
   if (id !== S.yo.id) return false;
-  return !(S.mesa?.combatActive && S.mesa.activeTurnId !== S.yo.id);
+  return !activa || id === S.mesa.activeTurnId;
 }
 function pintarFichas() {
   const dm = S.yo?.rol === "dm";
@@ -1265,8 +1270,13 @@ function pintarFichas() {
     const mia = f.id === S.yo?.id;
     const mov = puedeMoverFicha(f.id);
     const esTurno = combate && f.id === activoId;
-    const bloqueada = combate && mia && !mov;
-    const estadoTxt = esTurno ? " (Turno actual)" : bloqueada ? " (Bloqueada: espera tu turno)" : "";
+    const esEnem = f.tipo === "enemigo" || !!m;
+    const bloqueada = combate && !mov && (mia || (dm && esEnem));
+    const estadoTxt = esTurno
+      ? " (Turno actual)"
+      : bloqueada
+        ? (dm && esEnem ? " (Bloqueada: fuera de turno)" : " (Bloqueada: espera tu turno)")
+        : "";
     return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${bloqueada ? " bloqueada" : ""}${esTurno ? " turno-actual" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre + estadoTxt)}"
       style="left:${((rango(f.x, 0, COLS - 1) + .5) * 100) / COLS}%;top:${((rango(f.y, 0, S.filas - 1) + .5) * 100) / S.filas}%">${esc(iniciales(f.nombre))}</div>`;
   }).join("");
@@ -1277,8 +1287,13 @@ $("#fichas").addEventListener("pointerdown", (e) => {
   if (!el) return;
   const id = el.dataset.id;
   if (!puedeMoverFicha(id)) {
-    if (id === S.yo?.id && S.mesa?.combatActive) {
-      aviso(`No es tu turno. Turno actual: ${nombreTurnoVisible(S.mesa.activeTurnId)}.`);
+    if (S.mesa?.combatActive) {
+      const msg = S.yo?.rol === "dm" && esEnemigo(id)
+        ? `Enemigo fuera de turno. Turno actual: ${nombreTurnoVisible(S.mesa.activeTurnId)}.`
+        : id === S.yo?.id
+          ? `No es tu turno. Turno actual: ${nombreTurnoVisible(S.mesa.activeTurnId)}.`
+          : null;
+      if (msg) aviso(msg);
     }
     return;
   }
@@ -1297,7 +1312,7 @@ async function soltar(e) {
   arr = null; S.arrastre = false;
   if (!puedeMoverFicha(id)) {
     pintarFichas();
-    return aviso("No es tu turno: movimiento cancelado.");
+    return aviso(S.yo?.rol === "dm" ? "Enemigo fuera de turno: movimiento cancelado." : "No es tu turno: movimiento cancelado.");
   }
   const x = rango(Math.floor(((e.clientX - r.left) / r.width) * COLS), 0, COLS - 1);
   const y = rango(Math.floor(((e.clientY - r.top) / r.height) * S.filas), 0, S.filas - 1);

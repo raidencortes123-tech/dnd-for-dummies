@@ -264,7 +264,8 @@ abbr{text-decoration:none}
 .badge-turno.pausa{border-color:var(--perg2);color:var(--perg2);background:transparent}
 .ficha.turno-actual{box-shadow:0 0 0 3px var(--oro),0 0 16px #e0bf74aa;z-index:2}
 .ficha.mia.turno-actual{box-shadow:0 0 0 3px var(--oro),0 0 0 6px var(--magia),0 0 18px #e0bf74aa}
-.ficha.bloqueada{cursor:not-allowed;opacity:.78}
+.ficha.bloqueada{cursor:not-allowed}
+.ficha.bloqueada:not(.caido){opacity:.68}
 
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
