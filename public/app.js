@@ -53,7 +53,8 @@ const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } 
 
 const S = {
   codigo: null, mesa: null, yo: null, unsubs: [], dado: 20, cargado: false,
-  escenaUrl: "", monstruos: [], fichas: [], jugadores: [], filas: 11, arrastre: false,
+  escenaUrl: "", monstruos: [], fichas: [], jugadores: [], tiradas: [], nuevasTiradas: new Set(),
+  filas: 11, arrastre: false,
   listo: { mesa: false, jugadores: false, monstruos: false }
 };
 const RETRASO = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1000;
@@ -123,6 +124,188 @@ function detectarProvocacionesOportunidad({
   }
   return alertas;
 }
+const LIGHT_MODES = ["bright", "dim", "darkness"];
+const LIGHT_LABELS = {
+  bright: "☀️ Escena iluminada (luz brillante)",
+  dim: "🌆 Penumbra (luz tenue)",
+  darkness: "🌑 Oscuridad total"
+};
+const PENUMBRA_NORMAL_FT = 20;
+const VISION_RANGES = [0, 30, 60, 120];
+const VISION_MODES = {
+  normal: "Visión normal",
+  darkvision: "Visión en la oscuridad",
+  blindsight: "Vista ciega",
+  tremorsense: "Sentir vibraciones",
+  truesight: "Visión verdadera"
+};
+const RAZAS_VISION = [
+  ["elfo oscuro", 120, "darkvision"],
+  ["drow", 120, "darkvision"],
+  ["duergar", 120, "darkvision"],
+  ["gnomo de las profundidades", 120, "darkvision"],
+  ["svirfneblin", 120, "darkvision"],
+  ["demonio", 120, "darkvision"],
+  ["diablo", 120, "darkvision"],
+  ["murcielago", 60, "blindsight"],
+  ["arana gigante", 60, "blindsight"],
+  ["semielfo", 60, "darkvision"],
+  ["semielfa", 60, "darkvision"],
+  ["semiorco", 60, "darkvision"],
+  ["semiorca", 60, "darkvision"],
+  ["elfo", 60, "darkvision"],
+  ["elfa", 60, "darkvision"],
+  ["enano", 60, "darkvision"],
+  ["enana", 60, "darkvision"],
+  ["tiefling", 60, "darkvision"],
+  ["gnomo", 60, "darkvision"],
+  ["gnoma", 60, "darkvision"],
+  ["aasimar", 60, "darkvision"],
+  ["hobgoblin", 60, "darkvision"],
+  ["goblin", 60, "darkvision"],
+  ["kobold", 60, "darkvision"],
+  ["osgo", 60, "darkvision"],
+  ["bugbear", 60, "darkvision"],
+  ["orco", 60, "darkvision"],
+  ["orca", 60, "darkvision"],
+  ["tabaxi", 60, "darkvision"],
+  ["genasi", 60, "darkvision"],
+  ["esqueleto", 60, "darkvision"],
+  ["zombi", 60, "darkvision"],
+  ["humano", 0, "normal"],
+  ["humana", 0, "normal"],
+  ["mediano", 0, "normal"],
+  ["mediana", 0, "normal"],
+  ["draconido", 0, "normal"],
+  ["goliat", 0, "normal"],
+  ["bandido", 0, "normal"],
+  ["guardia", 0, "normal"],
+  ["cultista", 0, "normal"],
+  ["bestia", 0, "normal"]
+];
+function parseVisionRange(v) {
+  if (v === "" || v === null || v === undefined) return 0;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n <= 45) return 30;
+  if (n <= 90) return 60;
+  return 120;
+}
+function parseVisionMode(mode, rangeFt = 0) {
+  const m = String(mode ?? "").trim();
+  if (Object.hasOwn(VISION_MODES, m)) return m;
+  return rangeFt > 0 ? "darkvision" : "normal";
+}
+function sugerirVisionPorRaza(raza) {
+  const txt = plano(raza);
+  if (!txt) return null;
+  for (const [clave, rangeFt, mode] of RAZAS_VISION) {
+    if (txt === clave || txt.includes(clave)) return { rangeFt, mode, clave };
+  }
+  return null;
+}
+function emparejarSentidos({ changed, raza, rangeFt, mode }) {
+  let vr = parseVisionRange(rangeFt);
+  let vm = parseVisionMode(mode, vr);
+  let suggested = false;
+  if (changed === "raza") {
+    const sug = sugerirVisionPorRaza(raza);
+    if (sug) {
+      vr = sug.rangeFt;
+      vm = sug.mode;
+      suggested = true;
+    }
+  } else if (changed === "range") {
+    if (vr > 0 && vm === "normal") vm = "darkvision";
+    if (vr === 0 && vm !== "normal") vm = "normal";
+  } else if (changed === "mode") {
+    if (vm === "normal") vr = 0;
+    else if (vr === 0) vr = (vm === "blindsight" || vm === "tremorsense") ? 30 : 60;
+  }
+  return { rangeFt: vr, mode: vm, suggested };
+}
+function sentidosDe(entidad) {
+  const rangeFt = parseVisionRange(entidad?.visionRangeFt);
+  const mode = parseVisionMode(entidad?.visionMode, rangeFt);
+  const label = VISION_MODES[mode] || VISION_MODES.normal;
+  const texto = mode === "normal" && rangeFt === 0 ? `${label} (0 ft)` : `${label} (${rangeFt} ft)`;
+  return { rangeFt, mode, label, texto };
+}
+const distanciaPiesEntre = (posA, posB) => distanciaChebyshev(posA.x, posA.y, posB.x, posB.y) * PIES_POR_CASILLA;
+function posicionFicha(id, fichas = S.fichas) {
+  const f = (fichas || []).find((k) => k.id === id);
+  if (!f) return null;
+  return { x: rango(ent(f.x, 0), 0, COLS - 1), y: rango(ent(f.y, 0), 0, S.filas - 1) };
+}
+function puedeObservadorVerPorSentidos(obs, posObs, posObj, mesa = S.mesa) {
+  if (mesa?.unrestrictedVision) return true;
+  const sceneLight = LIGHT_MODES.includes(mesa?.sceneLight) ? mesa.sceneLight : "bright";
+  const rangeFt = parseVisionRange(obs?.visionRangeFt);
+  const mode = parseVisionMode(obs?.visionMode, rangeFt);
+
+  if (mode === "blindsight" || mode === "tremorsense") {
+    if (!posObs || !posObj || rangeFt <= 0) return false;
+    return distanciaPiesEntre(posObs, posObj) <= rangeFt;
+  }
+  if (sceneLight === "bright") return true;
+  if (!posObs || !posObj) return false;
+  const distFt = distanciaPiesEntre(posObs, posObj);
+  if (sceneLight === "dim") {
+    if (mode === "normal" || rangeFt <= 0) return distFt <= PENUMBRA_NORMAL_FT;
+    return distFt <= Math.max(PENUMBRA_NORMAL_FT, rangeFt);
+  }
+  // Oscuridad total
+  if (mode === "normal" || rangeFt <= 0) return false;
+  return distFt <= rangeFt;
+}
+function esCriaturaVisibleParaJugador(monstruo, jugador = S.yo, { mesa = S.mesa, fichas = S.fichas } = {}) {
+  if (!monstruo || monstruo.visible === false) return false;
+  if (!jugador || jugador.rol === "dm") return true;
+  if (mesa?.unrestrictedVision) return true;
+  return puedeObservadorVerPorSentidos(jugador, posicionFicha(jugador.id, fichas), posicionFicha(monstruo.id, fichas), mesa);
+}
+function resumenVisibilidadCriaturaDM(monstruo) {
+  const jugs = S.jugadores.filter((j) => j.rol !== "dm");
+  let badgeCls = "todos";
+  let badgeTxt = "Visible";
+  if (monstruo.visible === false) {
+    badgeCls = "oculto";
+    badgeTxt = "Oculta por el DM";
+  } else if (!jugs.length) {
+    badgeCls = "todos";
+    badgeTxt = S.mesa?.unrestrictedVision ? "Visible (sin restricción)" : "Visible (sin jugadores aún)";
+  } else if (S.mesa?.unrestrictedVision) {
+    badgeCls = "todos";
+    badgeTxt = `Visible para todos (${jugs.length}/${jugs.length})`;
+  } else {
+    const visibles = jugs.filter((j) => esCriaturaVisibleParaJugador(monstruo, j));
+    if (visibles.length === jugs.length) {
+      badgeCls = "todos";
+      badgeTxt = `Visible para todos (${jugs.length}/${jugs.length})`;
+    } else if (visibles.length > 0) {
+      badgeCls = "parcial";
+      badgeTxt = `Solo para: ${visibles.map((j) => j.nombre).join(", ")}`;
+    } else {
+      badgeCls = "sin-alcance";
+      badgeTxt = `Fuera de alcance visual (0/${jugs.length})`;
+    }
+  }
+
+  let detectTxt = sentidosDe(monstruo).texto;
+  if (jugs.length) {
+    if (S.mesa?.unrestrictedVision) {
+      detectTxt = `Detecta a todos (${jugs.length})`;
+    } else {
+      const posM = posicionFicha(monstruo.id);
+      const det = jugs.filter((j) => puedeObservadorVerPorSentidos(monstruo, posM, posicionFicha(j.id), S.mesa));
+      if (det.length === jugs.length) detectTxt = `Detecta a todos (${jugs.length})`;
+      else if (det.length > 0) detectTxt = `Detecta a: ${det.map((j) => j.nombre).join(", ")}`;
+      else detectTxt = `No detecta jugadores (${sentidosDe(monstruo).texto})`;
+    }
+  }
+  return { badgeCls, badgeTxt, detectTxt };
+}
+
 function normalizarMesa(data) {
   const d = data && typeof data === "object" ? data : {};
   return {
@@ -130,7 +313,9 @@ function normalizarMesa(data) {
     combatActive: Boolean(d.combatActive),
     turnOrder: Array.isArray(d.turnOrder) ? d.turnOrder.map(String).filter(Boolean) : [],
     activeTurnId: typeof d.activeTurnId === "string" && d.activeTurnId ? d.activeTurnId : null,
-    opportunityAlerts: Array.isArray(d.opportunityAlerts) ? d.opportunityAlerts.filter((a) => a && typeof a === "object" && a.id) : []
+    opportunityAlerts: Array.isArray(d.opportunityAlerts) ? d.opportunityAlerts.filter((a) => a && typeof a === "object" && a.id) : [],
+    sceneLight: LIGHT_MODES.includes(d.sceneLight) ? d.sceneLight : "bright",
+    unrestrictedVision: Boolean(d.unrestrictedVision)
   };
 }
 
@@ -189,6 +374,11 @@ function normalizar(raw) {
   const vida = rango(ent(p.vida, vidaMax), 0, vidaMax);
   const id = typeof p.id === "string" && p.id.trim() ? p.id.trim().replace(/\//g, "_") : rid();
   const nombre = String(p.nombre || p.jugador || "").trim();
+  const raza = String(p.raza ?? "");
+  const sugRaza = sugerirVisionPorRaza(raza);
+  const tieneVisionExplicita = p.visionRangeFt !== undefined || p.visionMode !== undefined;
+  const visionRangeFt = tieneVisionExplicita ? parseVisionRange(p.visionRangeFt) : (sugRaza ? sugRaza.rangeFt : 0);
+  const visionMode = tieneVisionExplicita ? parseVisionMode(p.visionMode, visionRangeFt) : (sugRaza ? sugRaza.mode : "normal");
   const speedFt = parseVelocidad(p.speedFt ?? p.vel);
   const { jugador: _omit, ...resto } = p;
   return {
@@ -197,7 +387,9 @@ function normalizar(raw) {
     rol: p.rol === "dm" ? "dm" : "jugador",
     nombre,
     clase: String(p.clase ?? ""),
-    raza: String(p.raza ?? ""),
+    raza,
+    visionRangeFt,
+    visionMode,
     trasfondo: String(p.trasfondo ?? ""),
     alineamiento: String(p.alineamiento ?? ""),
     px: Math.max(0, ent(p.px, 0)),
@@ -227,7 +419,7 @@ function normalizar(raw) {
     inspiracion: Math.max(0, ent(p.inspiracion, 0))
   };
 }
-const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "px", "comp", "ca", "vel", "speedFt", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
+const CAMPOS_HOJA = ["raza", "visionRangeFt", "visionMode", "trasfondo", "alineamiento", "px", "comp", "ca", "vel", "speedFt", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
 
 /* ---------- Sesión de DM: crear o retomar ---------- */
 $("#cCodigo").value = codigoAzar();
@@ -265,7 +457,9 @@ $("#fCrear").addEventListener("submit", async (e) => {
       dmHash: await hashClave(codigo, clave),
       combatActive: false,
       turnOrder: [],
-      activeTurnId: null
+      activeTurnId: null,
+      sceneLight: "bright",
+      unrestrictedVision: false
     };
     await setDoc(doc(db, "mesas", codigo), { ...mesa, creada: serverTimestamp() });
     S.codigo = codigo; S.mesa = normalizarMesa(mesa);
@@ -495,18 +689,56 @@ $("#borrarSi").onclick = async () => {
 };
 
 let editando = null;
+function actualizarTextoSugerenciaPj(raza, rangeFt, mode) {
+  const el = $("#pjVisionSug");
+  if (!el) return;
+  const s = sentidosDe({ visionRangeFt: rangeFt, visionMode: mode }).texto;
+  el.textContent = raza ? `Raza "${raza}": ${s} (editable debajo).` : "Sugerencia automática según raza (editable debajo).";
+}
 function abrirDlg(p) {
   const f = $("#fPj"); f.reset(); editando = p?.id ?? null;
   $("#dlgTit").textContent = p ? "Edita tu personaje" : "Crea tu personaje";
   if (p) {
     const norm = normalizar(p);
     ["nombre", "clase", "raza"].forEach((k) => { f.elements[k].value = norm[k] ?? ""; });
+    f.elements.visionRangeFt.value = String(norm.visionRangeFt);
+    f.elements.visionMode.value = norm.visionMode;
     f.elements.vida.value = norm.vida; f.elements.vidaMax.value = norm.vidaMax;
     f.elements.speedFt.value = norm.speedFt;
     ATRIBUTOS.forEach((k) => { f.elements[k].value = norm.attr[k]; });
+    actualizarTextoSugerenciaPj(norm.raza, norm.visionRangeFt, norm.visionMode);
+  } else {
+    f.elements.visionRangeFt.value = "0";
+    f.elements.visionMode.value = "normal";
+    actualizarTextoSugerenciaPj("", 0, "normal");
   }
   $("#dlg").showModal();
 }
+function enlazarSelectorSentidos(form, alSugerir) {
+  if (!form) return;
+  const inRaza = form.elements.raza;
+  const selRango = form.elements.visionRangeFt;
+  const selModo = form.elements.visionMode;
+  if (!inRaza || !selRango || !selModo) return;
+  const aplicar = (changed) => {
+    const res = emparejarSentidos({
+      changed,
+      raza: inRaza.value.trim(),
+      rangeFt: selRango.value,
+      mode: selModo.value
+    });
+    if (changed !== "raza" || res.suggested) {
+      selRango.value = String(res.rangeFt);
+      selModo.value = res.mode;
+    }
+    alSugerir?.(inRaza.value.trim(), parseVisionRange(selRango.value), selModo.value);
+  };
+  inRaza.addEventListener("input", () => aplicar("raza"));
+  inRaza.addEventListener("change", () => aplicar("raza"));
+  selRango.addEventListener("change", () => aplicar("range"));
+  selModo.addEventListener("change", () => aplicar("mode"));
+}
+enlazarSelectorSentidos($("#fPj"), actualizarTextoSugerenciaPj);
 $("#bNuevoPj").onclick = () => abrirDlg();
 $("#dlgCancel").onclick = () => $("#dlg").close();
 $("#fPj").addEventListener("submit", (e) => {
@@ -517,9 +749,13 @@ $("#fPj").addEventListener("submit", (e) => {
   const base = editando ? personajes().find((x) => x.id === editando) : null;
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
   const speedFt = parseVelocidad(f.get("speedFt"));
+  const visionRangeFt = parseVisionRange(f.get("visionRangeFt"));
+  const visionMode = parseVisionMode(f.get("visionMode"), visionRangeFt);
   const p = normalizar({
     ...base, id: base?.id ?? rid(), rol: "jugador", nombre, clase: String(f.get("clase") ?? "").trim(),
-    raza: String(f.get("raza") ?? "").trim(), vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
+    raza: String(f.get("raza") ?? "").trim(),
+    visionRangeFt, visionMode,
+    vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
     speedFt, vel: speedFt,
     attr: Object.fromEntries(ATRIBUTOS.map((k) => [k, ent(f.get(k), 10)]))
   });
@@ -586,7 +822,7 @@ async function entrar(p) {
   $("#cEnemigos").hidden = S.yo.rol !== "dm";
   document.body.dataset.rol = S.yo.rol; // separa por completo el panel de DM de la ficha de jugador
   $("#total3d").hidden = true;
-  S.escenaUrl = ""; S.monstruos = []; S.fichas = []; S.jugadores = [];
+  S.escenaUrl = ""; S.monstruos = []; S.fichas = []; S.jugadores = []; S.tiradas = []; S.nuevasTiradas = new Set();
   $("#tablero").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
   $("#dNum").textContent = "–"; $("#res").className = "resultado"; $("#d3").className = "dado3d";
   pintarHoja(); pintarCombate(); syncModo();
@@ -597,6 +833,10 @@ async function entrar(p) {
     onSnapshot(doc(db, "mesas", S.codigo), pintarMesaDoc, errorRed),
     onSnapshot(collection(db, "mesas", S.codigo, "fichas"), (snap) => {
       S.fichas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      pintarCombate();
+      pintarMesa();
+      pintarListaEnemigos();
+      renderHistorial();
       if (!S.arrastre) pintarFichas();
     }, errorRed),
     onSnapshot(query(collection(db, "mesas", S.codigo, "monstruos"), orderBy("orden")), pintarEnemigos, errorRed)
@@ -691,6 +931,7 @@ function pintarHoja() {
   const diag = Math.max(0, ent(y.diagonalStepsUsed, 0));
   $("#hMov").textContent = `${mov}/${vel} ft`;
   $("#hDiag").textContent = diag > 0 ? `(${diag} diag.)` : "";
+  $("#hSentidos").textContent = sentidosDe(y).texto;
   $("#hInsp").textContent = y.inspiracion; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
   $("#hVida").textContent = `${y.vida} / ${y.vidaMax}${y.temp ? ` (+${y.temp} temporales)` : ""}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
@@ -747,6 +988,29 @@ $("#cHoja").addEventListener("change", (e) => {
       cambiar({ speedFt, vel: speedFt, movementRemainingFt });
       pintarCombate();
       pintarMesa();
+    } else if (campo === "raza") {
+      const { rangeFt, mode, suggested } = emparejarSentidos({
+        changed: "raza", raza: valor, rangeFt: y.visionRangeFt, mode: y.visionMode
+      });
+      if (suggested) {
+        cambiar({ raza: valor, visionRangeFt: rangeFt, visionMode: mode });
+        aviso(`Sentidos sugeridos para ${valor}: ${sentidosDe({ visionRangeFt: rangeFt, visionMode: mode }).texto}.`);
+      } else {
+        cambiar({ raza: valor });
+      }
+      pintarCombate(); pintarMesa(); if (!S.arrastre) pintarFichas(); renderHistorial();
+    } else if (campo === "visionRangeFt") {
+      const { rangeFt, mode } = emparejarSentidos({
+        changed: "range", raza: y.raza, rangeFt: valor, mode: y.visionMode
+      });
+      cambiar({ visionRangeFt: rangeFt, visionMode: mode });
+      pintarCombate(); pintarMesa(); if (!S.arrastre) pintarFichas(); renderHistorial();
+    } else if (campo === "visionMode") {
+      const { rangeFt, mode } = emparejarSentidos({
+        changed: "mode", raza: y.raza, rangeFt: y.visionRangeFt, mode: valor
+      });
+      cambiar({ visionRangeFt: rangeFt, visionMode: mode });
+      pintarCombate(); pintarMesa(); if (!S.arrastre) pintarFichas(); renderHistorial();
     } else {
       cambiar({ [campo]: valor });
     }
@@ -866,10 +1130,11 @@ function bloquearDados(v) {
   $$("[data-oa-lanzar]").forEach((b) => { b.disabled = v; });
 }
 
-async function tirar({ d, n, mod, modo, texto, autor: otro }) {
+async function tirar({ d, n, mod, modo, texto, autor: otro, extra = null }) {
   if (ocupado) return null;
   bloquearDados(true);
   const codigo = S.codigo, autor = otro || S.yo.nombre;
+  const meta = extra || (!otro && S.yo ? { autorId: S.yo.id, autorRol: S.yo.rol === "dm" ? "dm" : "jugador" } : {});
   try {
     const adv = d === 20 && n === 1 && modo !== "normal";
     const { valores: dados, en3d } = await lanzar(adv ? 2 : n, d, adv ? COLOR_VENTAJA : COLOR_DADO);
@@ -884,7 +1149,7 @@ async function tirar({ d, n, mod, modo, texto, autor: otro }) {
       mostrarDado(total, crit, d);
       await new Promise((ok) => setTimeout(ok, RETRASO));
     }
-    await publicarTirada(codigo, { autor, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit });
+    await publicarTirada(codigo, { ...meta, autor, texto: texto || `${n}d${d}${modTxt(mod)}`, detalle, total, crit });
     return { total, crit, dado: usado };
   } finally { bloquearDados(false); }
 }
@@ -932,12 +1197,56 @@ function participantePorId(id) {
 function nombreTurnoVisible(id) {
   const p = participantePorId(id);
   if (!p) return "Sin definir";
-  if (p.rol === "criatura" && !p.visible && S.yo?.rol !== "dm") return "Criatura oculta";
+  if (p.rol === "criatura" && S.yo?.rol !== "dm" && !esCriaturaVisibleParaJugador(p, S.yo)) return "Criatura oculta";
   return p.nombre || "Sin nombre";
+}
+
+function textoEstadoLuz(dm, yo) {
+  if (!S.mesa) return "";
+  const luzKey = S.mesa.sceneLight || "bright";
+  const label = LIGHT_LABELS[luzKey] || LIGHT_LABELS.bright;
+  if (S.mesa.unrestrictedVision) {
+    return `${label} · ✨ Visión sin restricción (todos ven a los enemigos mostrados)`;
+  }
+  const extraLuz = luzKey === "dim"
+    ? ` · Visión normal limitada a ${PENUMBRA_NORMAL_FT} ft`
+    : luzKey === "darkness"
+      ? " · Solo sentidos en oscuridad/ciega"
+      : "";
+  if (dm || !yo) return `${label}${extraLuz}`;
+  return `${label}${extraLuz} · Tus sentidos: ${sentidosDe(yo).texto}`;
+}
+
+function pintarIluminacion() {
+  if (!S.mesa) return;
+  const dm = S.yo?.rol === "dm";
+  const luzKey = S.mesa.sceneLight || "bright";
+  const sinRest = Boolean(S.mesa.unrestrictedVision);
+
+  const selLuz = $("#dmLuz");
+  const chkSinRest = $("#dmSinRestriccion");
+  if (selLuz && document.activeElement !== selLuz) selLuz.value = luzKey;
+  if (chkSinRest) chkSinRest.checked = sinRest;
+
+  const txt = textoEstadoLuz(dm, S.yo);
+  const cls = `luz-banner ${sinRest ? "sin-restriccion" : luzKey}`;
+  [$("#estadoLuzMesa"), $("#estadoLuzEscena")].filter(Boolean).forEach((el) => {
+    if (el.id === "estadoLuzMesa" && dm) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = cls;
+    el.textContent = txt;
+  });
+
+  const tablero = $("#tablero");
+  if (tablero) {
+    tablero.classList.toggle("luz-dim", !sinRest && luzKey === "dim");
+    tablero.classList.toggle("luz-darkness", !sinRest && luzKey === "darkness");
+  }
 }
 
 function pintarCombate() {
   if (!S.mesa) return;
+  pintarIluminacion();
   const dm = S.yo?.rol === "dm";
   const activa = Boolean(S.mesa.combatActive);
   const ordenBase = S.mesa.turnOrder.length ? S.mesa.turnOrder : construirTurnOrder();
@@ -946,7 +1255,7 @@ function pintarCombate() {
   const nombreActivo = activeId ? nombreTurnoVisible(activeId) : "";
   const hayParticipantes = participantesCombate().length > 0;
   const activo = activeId ? participantePorId(activeId) : null;
-  const mostrarMovActivo = Boolean(activo) && (dm || activo.rol !== "criatura" || activo.visible);
+  const mostrarMovActivo = Boolean(activo) && (dm || activo.rol !== "criatura" || esCriaturaVisibleParaJugador(activo, S.yo));
   const movActivoTxt = mostrarMovActivo
     ? ` · Mov: ${rango(ent(activo.movementRemainingFt, velocidadDe(activo)), 0, velocidadDe(activo))}/${velocidadDe(activo)} ft`
     : "";
@@ -1007,16 +1316,22 @@ function pintarOportunidad() {
     zonas.forEach((z) => { z.hidden = true; z.innerHTML = ""; });
     return;
   }
+  const dm = S.yo?.rol === "dm";
   const html = visibles.map((a) => {
     const atacante = participantePorId(a.attackerId);
     const gastada = atacante ? Boolean(atacante.reactionUsed) : Boolean(a.reactionUsedAtTrigger);
+    let objetivoTxt = a.targetName;
+    if (!dm && (a.targetRole === "criatura" || S.monstruos.some((m) => m.id === a.targetId))) {
+      const m = S.monstruos.find((x) => x.id === a.targetId);
+      if (!esCriaturaVisibleParaJugador(m, S.yo)) objetivoTxt = "Una criatura oculta";
+    }
     const accion = gastada
       ? `<span class="nota">Reacción ya gastada en esta ronda</span>`
       : `<button class="btn primario mini" type="button" data-oa-lanzar="${esc(a.id)}"${ocupado ? " disabled" : ""}>⚡ Lanzar reacción (1d20)</button>`;
     return `<div class="oa-alerta" role="status">
       <div class="oa-alerta-txt">
         <strong>⚡ Ataque de oportunidad</strong>
-        <span>${esc(a.targetName)} salió del alcance de <strong>${esc(a.attackerName)}</strong>.</span>
+        <span>${esc(objetivoTxt)} salió del alcance de <strong>${esc(a.attackerName)}</strong>.</span>
       </div>
       <div class="ctrl">
         ${accion}
@@ -1028,17 +1343,36 @@ function pintarOportunidad() {
 }
 async function registrarProvocacionesOportunidad(alertasOA) {
   if (!alertasOA.length || !S.codigo) return;
+  const enriquecidas = alertasOA.map((a) => ({
+    ...a,
+    targetRole: a.attackerRole === "criatura" ? "jugador" : "criatura"
+  }));
   const prev = S.mesa?.opportunityAlerts || [];
-  const filtradas = prev.filter((a) => !alertasOA.some((n) => n.attackerId === a.attackerId && n.targetId === a.targetId));
-  const proximas = [...filtradas, ...alertasOA].slice(-8);
+  const filtradas = prev.filter((a) => !enriquecidas.some((n) => n.attackerId === a.attackerId && n.targetId === a.targetId));
+  const proximas = [...filtradas, ...enriquecidas].slice(-8);
   if (S.mesa) S.mesa.opportunityAlerts = proximas;
   pintarOportunidad();
-  const nombres = alertasOA.map((a) => a.attackerName).join(", ");
-  aviso(`⚡ ¡Ataque de oportunidad provocado! ${nombres} puede(n) reaccionar.`, 4500);
+
+  const dm = S.yo?.rol === "dm";
+  const nombresVisibles = enriquecidas.map((a) => {
+    if (dm || a.attackerRole === "jugador") return a.attackerName;
+    const m = S.monstruos.find((x) => x.id === a.attackerId);
+    return esCriaturaVisibleParaJugador(m, S.yo) ? a.attackerName : null;
+  });
+  const conocidos = nombresVisibles.filter(Boolean);
+  aviso(conocidos.length
+    ? `⚡ ¡Ataque de oportunidad provocado! ${conocidos.join(", ")} puede(n) reaccionar.`
+    : "⚡ ¡Ataque de oportunidad provocado! Una amenaza fuera de tu vista puede reaccionar.", 4500);
+
   await Promise.all([
     updateDoc(doc(db, "mesas", S.codigo), { opportunityAlerts: proximas }),
-    ...alertasOA.map((a) => publicarTirada(S.codigo, {
+    ...enriquecidas.map((a) => publicarTirada(S.codigo, {
       autor: a.attackerName,
+      autorId: a.attackerId,
+      autorRol: a.attackerRole,
+      targetId: a.targetId,
+      targetRol: a.targetRole,
+      targetName: a.targetName,
       texto: `Ataque de oportunidad vs ${a.targetName}`,
       detalle: `${a.targetName} salió del alcance de ${a.attackerName} (5 ft)${a.reactionUsedAtTrigger ? " · Reacción ya gastada" : ""}`,
       total: "⚡",
@@ -1084,7 +1418,14 @@ async function lanzarReaccionOportunidad(alertId) {
     mod: 0,
     modo: "normal",
     texto: `Ataque de oportunidad vs ${alerta.targetName} (Reacción)`,
-    autor: alerta.attackerName
+    autor: alerta.attackerName,
+    extra: {
+      autorId: alerta.attackerId,
+      autorRol: alerta.attackerRole,
+      targetId: alerta.targetId,
+      targetRol: alerta.targetRole || (esCriatura ? "jugador" : "criatura"),
+      targetName: alerta.targetName
+    }
   });
 }
 ["#alertaOportunidad", "#alertaOportunidadMapa"].forEach((sel) => {
@@ -1220,12 +1561,17 @@ async function avanzarTurnoCombate({ actorNombre = null, registrarHistorial = fa
     const nextId = orden[idx >= 0 ? (idx + 1) % orden.length : 0];
     await restaurarTurnoParticipante(nextId);
     await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: nextId });
+    const nextObj = participantePorId(nextId);
     const nombreSig = nombreTurnoVisible(nextId);
     if (registrarHistorial && actorNombre) {
       await publicarTirada(S.codigo, {
         autor: actorNombre,
+        autorId: S.yo?.id || null,
+        autorRol: "jugador",
+        nextId,
+        nextRol: nextObj?.rol === "criatura" ? "criatura" : "jugador",
         texto: "terminó su turno",
-        detalle: `Siguiente turno: ${nombreSig}`,
+        detalle: `Siguiente turno: ${nextObj?.rol === "criatura" ? "siguiente participante" : nombreSig}`,
         total: "⏭️",
         crit: "evento"
       });
@@ -1299,10 +1645,25 @@ function pintarJugadores(snap) {
       S.yo.reactionUsed = yoDoc.reactionUsed;
       refrescar = true;
     }
+    if (typeof yoDoc.raza === "string" && yoDoc.raza !== S.yo.raza) {
+      S.yo.raza = yoDoc.raza;
+      persistirLocal();
+      refrescar = true;
+    }
+    if (yoDoc.visionRangeFt !== undefined) {
+      const vr = parseVisionRange(yoDoc.visionRangeFt);
+      if (vr !== S.yo.visionRangeFt) { S.yo.visionRangeFt = vr; persistirLocal(); refrescar = true; }
+    }
+    if (yoDoc.visionMode !== undefined) {
+      const vm = parseVisionMode(yoDoc.visionMode, S.yo.visionRangeFt);
+      if (vm !== S.yo.visionMode) { S.yo.visionMode = vm; persistirLocal(); refrescar = true; }
+    }
     if (refrescar) pintarHoja();
   }
   pintarCombate();
   pintarMesa();
+  pintarListaEnemigos();
+  renderHistorial();
   if (!S.arrastre) pintarFichas();
   sincronizarOrdenCombate();
 }
@@ -1320,7 +1681,7 @@ function pintarMesa() {
     }
     return compararParticipantes(a, b);
   };
-  const cria = S.monstruos.filter((m) => dm || m.visible).map((m) => ({ ...m, rol: "criatura" }));
+  const cria = S.monstruos.filter((m) => dm || esCriaturaVisibleParaJugador(m, S.yo)).map((m) => ({ ...m, rol: "criatura" }));
   const arr = [...S.jugadores, ...cria].sort(compararConOrden);
   const turnos = arr.filter((j) => j.rol !== "dm" && (j.iniciativa != null || ordenIds.includes(j.id)));
   const pos = turnos.findIndex((j) => j.id === S.yo?.id);
@@ -1347,7 +1708,9 @@ function pintarMesa() {
       const vel = velocidadDe(j), mov = rango(ent(j.movementRemainingFt, vel), 0, vel);
       const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
       const diagTxt = diag > 0 ? ` · ${diag} diag.` : "";
-      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov: ${mov}/${vel} ft${diagTxt}` : (esTurno || S.mesa?.combatActive ? ` · Mov: ${mov}/${vel} ft` : "")}</small>${critico(j)}</div>${dm ? `<span class="pv"><label class="mesa-vel">Vel. <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(j.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(j.nombre)} en pies"> ft</label><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
+      const visDM = dm ? resumenVisibilidadCriaturaDM(j) : null;
+      const badgeVis = visDM ? `<div class="badge-vis-fila"><span class="badge-vis ${visDM.badgeCls}">${esc(visDM.badgeTxt)}</span></div>` : "";
+      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && j.raza ? ` (${esc(j.raza)})` : ""}${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov: ${mov}/${vel} ft${diagTxt}` : (esTurno || S.mesa?.combatActive ? ` · Mov: ${mov}/${vel} ft` : "")}</small>${badgeVis}${critico(j)}</div>${dm ? `<span class="pv"><label class="mesa-vel">Vel. <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(j.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(j.nombre)} en pies"> ft</label><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
     }
     const vidaMax = Math.max(1, ent(j.vidaMax, 10));
     const vida = rango(ent(j.vida, vidaMax), 0, vidaMax);
@@ -1356,21 +1719,85 @@ function pintarMesa() {
     const vel = velocidadDe(j), mov = rango(ent(j.movementRemainingFt, vel), 0, vel);
     const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
     const diagTxt = diag > 0 ? ` (${diag} diag.)` : "";
+    const sentidosTxt = sentidosDe(j).texto;
     return `<li class="jug${mio}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong>
-      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} ft · Mov: ${mov}/${vel} ft${diagTxt}</small>` : (mio || S.mesa?.combatActive ? `<small>Mov: ${mov}/${vel} ft${diagTxt}</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · ${esc(sentidosTxt)} · Vel. ${vel} ft · Mov: ${mov}/${vel} ft${diagTxt}</small>` : (mio || S.mesa?.combatActive ? `<small>Mov: ${mov}/${vel} ft${diagTxt}${mio ? ` · ${esc(sentidosTxt)}` : ""}</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
       <span class="pv">${vida}/${vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
 
+function encontrarCriaturaTirada(t) {
+  if (t.autorRol === "jugador" || t.autorRol === "dm") return null;
+  if (t.autorId) return S.monstruos.find((m) => m.id === t.autorId) || { id: t.autorId, nombre: t.autor, visible: false };
+  const esJugadorConNombre = S.jugadores.some((j) => j.nombre === t.autor);
+  if (esJugadorConNombre) return null;
+  return S.monstruos.find((m) => m.nombre === t.autor) || null;
+}
+
+function formatearTiradaParaVista(t, dm) {
+  if (dm) {
+    const det = t.nextId ? `Siguiente turno: ${nombreTurnoVisible(t.nextId)}` : t.detalle;
+    return { autor: t.autor, texto: t.texto, detalle: det };
+  }
+
+  let autor = t.autor;
+  let texto = t.texto;
+  let detalle = t.detalle;
+
+  // Resuelve dinámicamente el siguiente turno sin revelar nombres de criaturas no visibles para este jugador.
+  if (t.nextId) {
+    const pSig = participantePorId(t.nextId);
+    const sigEsCria = t.nextRol === "criatura" || pSig?.rol === "criatura";
+    if (sigEsCria) {
+      const mSig = S.monstruos.find((x) => x.id === t.nextId);
+      const visibleSig = mSig && esCriaturaVisibleParaJugador(mSig, S.yo);
+      detalle = `Siguiente turno: ${visibleSig ? mSig.nombre : "Criatura oculta"}`;
+    } else {
+      detalle = `Siguiente turno: ${nombreTurnoVisible(t.nextId)}`;
+    }
+  }
+
+  // En OA provocado donde un jugador ataca/reacciona vs criatura, blinda si el jugador observador no ve a esa criatura.
+  if (t.targetId && (t.targetRol === "criatura" || S.monstruos.some((m) => m.id === t.targetId))) {
+    const mTarget = S.monstruos.find((m) => m.id === t.targetId);
+    if (!mTarget || !esCriaturaVisibleParaJugador(mTarget, S.yo)) {
+      const nombreOculto = t.targetName || mTarget?.nombre;
+      if (nombreOculto) {
+        texto = String(texto || "").replaceAll(nombreOculto, "Criatura oculta");
+        detalle = String(detalle || "").replaceAll(nombreOculto, "Criatura oculta");
+      }
+    }
+  }
+
+  const criaAutora = encontrarCriaturaTirada(t);
+  if (criaAutora && !esCriaturaVisibleParaJugador(criaAutora, S.yo)) {
+    const apuntaAMi = Boolean(S.yo?.id && t.targetId && t.targetId === S.yo.id);
+    if (!apuntaAMi || criaAutora.visible === false) return null;
+    autor = "Amenaza oculta";
+    texto = `Ataque de oportunidad contra ${S.yo.nombre}`;
+    detalle = "Movimiento dentro del alcance de una amenaza fuera de tu vista";
+  }
+  return { autor, texto, detalle };
+}
+
+function renderHistorial() {
+  const dm = S.yo?.rol === "dm";
+  const nuevas = S.nuevasTiradas || new Set();
+  const filas = (S.tiradas || []).map((t) => {
+    const fmt = formatearTiradaParaVista(t, dm);
+    if (!fmt) return "";
+    return `<li class="tir ${t.crit || ""}${nuevas.has(t.id) ? " nueva" : ""}">
+      <div><strong>${esc(fmt.autor)}</strong> ${esc(fmt.texto)}</div><b class="tot">${esc(t.total)}</b>
+      <div class="det">${esc(fmt.detalle)}</div></li>`;
+  }).filter(Boolean);
+  $("#historial").innerHTML = filas.length ? filas.join("") : `<li class="vacio">Aún no hay tiradas. Lanza un dado para empezar.</li>`;
+}
+
 function pintarHistorial(snap) {
-  const nuevos = new Set(S.cargado ? snap.docChanges().filter((c) => c.type === "added").map((c) => c.doc.id) : []);
+  S.nuevasTiradas = new Set(S.cargado ? snap.docChanges().filter((c) => c.type === "added").map((c) => c.doc.id) : []);
   S.cargado = true;
-  $("#historial").innerHTML = snap.docs.length ? snap.docs.map((d) => {
-    const t = d.data();
-    return `<li class="tir ${t.crit || ""}${nuevos.has(d.id) ? " nueva" : ""}">
-      <div><strong>${esc(t.autor)}</strong> ${esc(t.texto)}</div><b class="tot">${esc(t.total)}</b>
-      <div class="det">${esc(t.detalle)}</div></li>`;
-  }).join("") : `<li class="vacio">Aún no hay tiradas. Lanza un dado para empezar.</li>`;
+  S.tiradas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  renderHistorial();
 }
 
 /* ---------- Escena (mapa) y enemigos ---------- */
@@ -1450,6 +1877,24 @@ $("#mapa").onerror = () => {
   $("#escVacio").textContent = "No se pudo cargar la imagen. Revisa que el enlace sea directo a una imagen y que el sitio permita mostrarla.";
 };
 
+$("#dmLuz").onchange = async (e) => {
+  if (S.yo?.rol !== "dm" || !S.codigo) return;
+  const sceneLight = LIGHT_MODES.includes(e.target.value) ? e.target.value : "bright";
+  try {
+    await updateDoc(doc(db, "mesas", S.codigo), { sceneLight });
+    aviso(`Iluminación actualizada: ${LIGHT_LABELS[sceneLight]}.`);
+  } catch (err) { errorRed(err); }
+};
+$("#dmSinRestriccion").onchange = async (e) => {
+  if (S.yo?.rol !== "dm" || !S.codigo) return;
+  const unrestrictedVision = Boolean(e.target.checked);
+  try {
+    await updateDoc(doc(db, "mesas", S.codigo), { unrestrictedVision });
+    aviso(unrestrictedVision ? "Visión sin restricción activada." : "Restricción de visión por luz y sentidos activada.");
+  } catch (err) { errorRed(err); }
+};
+enlazarSelectorSentidos($("#fMon"));
+
 function pintarMesaDoc(snap) {
   if (!snap.exists()) return;
   S.mesa = normalizarMesa(snap.data());
@@ -1461,6 +1906,8 @@ function pintarMesaDoc(snap) {
   }
   pintarCombate();
   pintarMesa();
+  pintarListaEnemigos();
+  renderHistorial();
   if (!S.arrastre) pintarFichas();
   sincronizarOrdenCombate();
 }
@@ -1477,6 +1924,9 @@ function pintarEscena(snap) {
   if (ok) img.src = e.url; else img.removeAttribute("src");
 }
 
+const opcionesAlcance = (sel) => VISION_RANGES.map((r) => `<option value="${r}"${r === sel ? " selected" : ""}>${r} ft</option>`).join("");
+const opcionesModoVision = (sel) => Object.entries(VISION_MODES).map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(v)}</option>`).join("");
+
 function pintarListaEnemigos() {
   const dm = S.yo?.rol === "dm";
   if (!dm) return; // el jugador ve las criaturas solo en la Mesa, sin HP, CA ni notas
@@ -1488,8 +1938,13 @@ function pintarListaEnemigos() {
     const mov = rango(ent(m.movementRemainingFt, vel), 0, vel);
     const diag = Math.max(0, ent(m.diagonalStepsUsed, 0));
     const diagTxt = diag > 0 ? ` (${diag} diag.)` : "";
+    const vr = parseVisionRange(m.visionRangeFt);
+    const vm = parseVisionMode(m.visionMode, vr);
+    const vis = resumenVisibilidadCriaturaDM(m);
     return `<li class="mon${m.visible ? "" : " oculto"}" data-id="${esc(m.id)}"><strong>${esc(m.nombre)}</strong>
-      <small>CA ${esc(m.ca)} · HP ${m.hp}/${m.hpMax} · Mov: ${mov}/${vel} ft${diagTxt}${m.nota ? " · " + esc(m.nota) : ""}${m.visible ? "" : " · Oculto a los jugadores"}</small>${barra}
+      <small>CA ${esc(m.ca)} · HP ${m.hp}/${m.hpMax} · Mov: ${mov}/${vel} ft${diagTxt}${m.nota ? " · " + esc(m.nota) : ""}</small>
+      <div class="badge-vis-fila"><span class="badge-vis ${vis.badgeCls}">${esc(vis.badgeTxt)}</span><span class="badge-vis">${esc(vis.detectTxt)}</span></div>
+      ${barra}
       <div class="ctrl">
         <button class="btn mini" data-acc="hp" data-d="-5">−5</button><button class="btn mini" data-acc="hp" data-d="-1">−1</button>
         <button class="btn mini" data-acc="hp" data-d="1">+1</button><button class="btn mini" data-acc="hp" data-d="5">+5</button>
@@ -1500,6 +1955,11 @@ function pintarListaEnemigos() {
         <button class="btn mini" type="button" data-acc="vel" data-d="-5" aria-label="Restar 5 pies de velocidad a ${esc(m.nombre)}">−5</button>
         <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(m.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(m.nombre)} en pies">
         <button class="btn mini" type="button" data-acc="vel" data-d="5" aria-label="Sumar 5 pies de velocidad a ${esc(m.nombre)}">+5</button>
+      </div>
+      <div class="ctrl-sentidos">
+        <input class="raza-in" type="text" maxlength="60" list="listaRazas" value="${esc(m.raza ?? "")}" placeholder="Raza / linaje" data-mraza="${esc(m.id)}" aria-label="Raza o linaje de ${esc(m.nombre)}">
+        <select class="vis-in" data-mvr="${esc(m.id)}" aria-label="Alcance de sentidos de ${esc(m.nombre)}">${opcionesAlcance(vr)}</select>
+        <select class="vis-in" data-mvm="${esc(m.id)}" aria-label="Modo de percepción de ${esc(m.nombre)}">${opcionesModoVision(vm)}</select>
       </div></li>`;
   }).join("") : `<li class="vacio">Aún no agregaste enemigos.</li>`;
 }
@@ -1511,6 +1971,7 @@ function pintarEnemigos(snap) {
   pintarCombate();
   pintarMesa();
   pintarListaEnemigos();
+  renderHistorial();
   sincronizarOrdenCombate();
 }
 
@@ -1533,13 +1994,31 @@ async function actualizarVelocidadMonstruo(id, rawVel) {
 
 const manejarCambioVelMon = (e) => {
   const inp = e.target.closest("[data-mvel]");
-  if (!inp || S.yo?.rol !== "dm") return;
-  const speedFt = parseVelocidad(inp.value);
-  inp.value = speedFt;
-  actualizarVelocidadMonstruo(inp.dataset.mvel, speedFt);
+  if (inp && S.yo?.rol === "dm") {
+    const speedFt = parseVelocidad(inp.value);
+    inp.value = speedFt;
+    actualizarVelocidadMonstruo(inp.dataset.mvel, speedFt);
+    return;
+  }
+  const elSentido = e.target.closest("[data-mraza], [data-mvr], [data-mvm]");
+  if (!elSentido || S.yo?.rol !== "dm" || !S.codigo) return;
+  const id = elSentido.dataset.mraza || elSentido.dataset.mvr || elSentido.dataset.mvm;
+  const m = S.monstruos.find((x) => x.id === id);
+  if (!m) return;
+  const li = elSentido.closest("li");
+  const curRaza = li?.querySelector("[data-mraza]")?.value?.trim() ?? m.raza ?? "";
+  const curVr = li?.querySelector("[data-mvr]")?.value ?? m.visionRangeFt ?? 0;
+  const curVm = li?.querySelector("[data-mvm]")?.value ?? m.visionMode ?? "normal";
+  const changed = elSentido.dataset.mraza ? "raza" : (elSentido.dataset.mvr ? "range" : "mode");
+  const { rangeFt, mode } = emparejarSentidos({ changed, raza: curRaza, rangeFt: curVr, mode: curVm });
+  updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), {
+    raza: curRaza,
+    visionRangeFt: rangeFt,
+    visionMode: mode
+  }).catch(errorRed);
 };
 const manejarEnterVelMon = (e) => {
-  if (e.key === "Enter" && e.target.closest("[data-mvel]")) {
+  if (e.key === "Enter" && e.target.closest("[data-mvel], [data-mraza]")) {
     e.preventDefault();
     e.target.blur();
   }
@@ -1568,6 +2047,9 @@ $("#fMon").addEventListener("submit", async (e) => {
   const f = new FormData(e.target), base = f.get("nombre").trim();
   const cant = rango(ent(f.get("cant"), 1), 1, 20), hp = Math.max(1, ent(f.get("hp"), 1)), t0 = Date.now();
   const speedFt = parseVelocidad(f.get("speedFt"));
+  const raza = String(f.get("raza") ?? "").trim();
+  const visionRangeFt = parseVisionRange(f.get("visionRangeFt"));
+  const visionMode = parseVisionMode(f.get("visionMode"), visionRangeFt);
   // Nombres únicos en la mesa: si ya existe, la criatura se numera (Goblin 1, Goblin 2…).
   const usados = new Set([...S.jugadores.flatMap((j) => [j.nombre, j.jugador]), ...S.monstruos.map((m) => m.nombre)].map(plano));
   const libre = (n) => !usados.has(plano(n)), nombres = [];
@@ -1579,6 +2061,7 @@ $("#fMon").addEventListener("submit", async (e) => {
       const r = await addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
         nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)),
         speedFt, vel: speedFt, movementRemainingFt: speedFt, diagonalStepsUsed: 0, reactionUsed: false,
+        raza, visionRangeFt, visionMode,
         nota: f.get("nota").trim(), visible: true, orden: t0 + i
       });
       const n = n0 + i;
@@ -1613,7 +2096,9 @@ function pintarFichas() {
   const dm = S.yo?.rol === "dm";
   const combate = Boolean(S.mesa?.combatActive);
   const activoId = S.mesa?.activeTurnId;
-  const lista = S.fichas.filter((f) => f.tipo === "jugador" || S.monstruos.some((m) => m.id === f.id && (dm || m.visible)));
+  const activoObs = combate && dm ? S.monstruos.find((x) => x.id === activoId) : null;
+  const posActivoObs = activoObs ? posicionFicha(activoObs.id) : null;
+  const lista = S.fichas.filter((f) => f.tipo === "jugador" || S.monstruos.some((m) => m.id === f.id && (dm || esCriaturaVisibleParaJugador(m, S.yo))));
   $("#fichas").innerHTML = lista.map((f) => {
     const m = S.monstruos.find((x) => x.id === f.id);
     const mia = f.id === S.yo?.id;
@@ -1621,12 +2106,25 @@ function pintarFichas() {
     const esTurno = combate && f.id === activoId;
     const esEnem = f.tipo === "enemigo" || !!m;
     const bloqueada = combate && !mov && (mia || (dm && esEnem));
-    const estadoTxt = esTurno
+    let sinAlcanceDm = false;
+    let visTxt = "";
+    if (dm && esEnem && m) {
+      const res = resumenVisibilidadCriaturaDM(m);
+      visTxt = ` · ${res.badgeTxt}`;
+      sinAlcanceDm = m.visible === false || res.badgeCls === "sin-alcance";
+    } else if (dm && !esEnem && activoObs && !S.mesa?.unrestrictedVision) {
+      const j = S.jugadores.find((x) => x.id === f.id);
+      if (j && !puedeObservadorVerPorSentidos(activoObs, posActivoObs, posicionFicha(f.id), S.mesa)) {
+        sinAlcanceDm = true;
+        visTxt = ` · Fuera de vista de ${activoObs.nombre}`;
+      }
+    }
+    const estadoTxt = (esTurno
       ? " (Turno actual)"
       : bloqueada
         ? (dm && esEnem ? " (Bloqueada: fuera de turno)" : " (Bloqueada: espera tu turno)")
-        : "";
-    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${bloqueada ? " bloqueada" : ""}${esTurno ? " turno-actual" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre + estadoTxt)}"
+        : "") + visTxt;
+    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${bloqueada ? " bloqueada" : ""}${esTurno ? " turno-actual" : ""}${sinAlcanceDm ? " sin-alcance-dm" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre + estadoTxt)}"
       style="left:${((rango(f.x, 0, COLS - 1) + .5) * 100) / COLS}%;top:${((rango(f.y, 0, S.filas - 1) + .5) * 100) / S.filas}%">${esc(iniciales(f.nombre))}</div>`;
   }).join("");
 }
@@ -1690,6 +2188,7 @@ function aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, ficha, x, y, mov, 
   pintarCombate();
   pintarMesa();
   pintarListaEnemigos();
+  renderHistorial();
   pintarFichas();
 }
 
@@ -1766,10 +2265,17 @@ async function soltar(e) {
 
   if (f) { f.x = x; f.y = y; }
   pintarCombate();
+  pintarMesa();
+  pintarListaEnemigos();
+  renderHistorial();
   pintarFichas();
   try { await updateDoc(refFicha(id), { x, y }); }
   catch (err) {
     if (f) { f.x = origX; f.y = origY; }
+    pintarCombate();
+    pintarMesa();
+    pintarListaEnemigos();
+    renderHistorial();
     pintarFichas();
     errorRed(err);
   }
@@ -1784,7 +2290,11 @@ $("#jugadores").addEventListener("click", async (e) => {
     if (ini) { // tirada individual de d20 para el turno de una criatura
       const m = S.monstruos.find((x) => x.id === ini.dataset.cini);
       if (!m || ocupado) return;
-      const r = await tirar({ d: 20, n: 1, mod: 0, modo: "normal", texto: "Iniciativa (1d20)", autor: m.nombre });
+      const r = await tirar({
+        d: 20, n: 1, mod: 0, modo: "normal",
+        texto: "Iniciativa (1d20)", autor: m.nombre,
+        extra: { autorId: m.id, autorRol: "criatura" }
+      });
       if (r) await updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), { iniciativa: r.total, d20: r.dado });
     } else if (b) {
       const j = S.jugadores.find((x) => x.id === b.dataset.ins);

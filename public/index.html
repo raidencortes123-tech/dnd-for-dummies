@@ -132,6 +132,19 @@
               <button class="btn primario" id="bMapa">Mostrar en la mesa</button>
               <button class="btn sec" id="bSinMapa">Quitar mapa</button>
             </div>
+            <div class="dm-luz">
+              <label>Iluminación de la escena
+                <select id="dmLuz">
+                  <option value="bright">Iluminada (luz brillante)</option>
+                  <option value="dim">Penumbra (luz tenue)</option>
+                  <option value="darkness">Oscuridad total</option>
+                </select>
+              </label>
+              <label class="comp dm-toggle">
+                <input type="checkbox" id="dmSinRestriccion">
+                <span>Sin restricción de visión (partidas casuales)</span>
+              </label>
+            </div>
           </div>
           <form id="fMon" autocomplete="off">
             <h3>Agregar enemigos</h3>
@@ -141,6 +154,26 @@
               <label>HP<input name="hp" type="number" min="1" value="7" inputmode="numeric"></label>
               <label>CA<input name="ca" type="number" min="0" value="12" inputmode="numeric"></label>
               <label>Velocidad (pies)<input name="speedFt" type="number" min="5" step="5" value="30" placeholder="30" data-def="30" inputmode="numeric"></label>
+            </div>
+            <div class="campos">
+              <label>Raza / Linaje<input name="raza" maxlength="60" list="listaRazas" placeholder="Goblin, Humano, Bestia…"></label>
+              <label>Alcance de sentidos
+                <select name="visionRangeFt">
+                  <option value="0" selected>0 ft (Sin visión oscura)</option>
+                  <option value="30">30 ft</option>
+                  <option value="60">60 ft</option>
+                  <option value="120">120 ft</option>
+                </select>
+              </label>
+              <label>Modo de percepción
+                <select name="visionMode">
+                  <option value="normal" selected>Visión normal</option>
+                  <option value="darkvision">Visión en la oscuridad</option>
+                  <option value="blindsight">Vista ciega</option>
+                  <option value="tremorsense">Sentir vibraciones</option>
+                  <option value="truesight">Visión verdadera</option>
+                </select>
+              </label>
             </div>
             <label>Notas o ataque<input name="nota" maxlength="120" placeholder="Cimitarra +4, 1d6+2 cortante"></label>
             <button class="btn primario" type="submit">Agregar a la mesa</button>
@@ -157,7 +190,24 @@
           <div class="campos">
             <label>Nombre<input data-h="nombre" maxlength="40"></label>
             <label>Clase y nivel<input data-h="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
-            <label>Raza / Linaje<input data-h="raza" maxlength="60" placeholder="Elfo del bosque"></label>
+            <label>Raza / Linaje<input data-h="raza" maxlength="60" list="listaRazas" placeholder="Elfo del bosque"></label>
+            <label>Alcance de sentidos
+              <select data-h="visionRangeFt">
+                <option value="0">0 ft (Sin visión oscura)</option>
+                <option value="30">30 ft</option>
+                <option value="60">60 ft</option>
+                <option value="120">120 ft</option>
+              </select>
+            </label>
+            <label>Modo de percepción
+              <select data-h="visionMode">
+                <option value="normal">Visión normal</option>
+                <option value="darkvision">Visión en la oscuridad</option>
+                <option value="blindsight">Vista ciega</option>
+                <option value="tremorsense">Sentir vibraciones</option>
+                <option value="truesight">Visión verdadera</option>
+              </select>
+            </label>
             <label>Trasfondo<input data-h="trasfondo" maxlength="60" placeholder="Acólito"></label>
             <label>Alineamiento<select data-h="alineamiento"><option value="">Sin definir</option><option>Legal bueno</option><option>Neutral bueno</option><option>Caótico bueno</option><option>Legal neutral</option><option>Neutral</option><option>Caótico neutral</option><option>Legal malvado</option><option>Neutral malvado</option><option>Caótico malvado</option></select></label>
             <label>Puntos de experiencia (PX)<input data-h="px" type="number" min="0" inputmode="numeric"></label>
@@ -193,6 +243,7 @@
           <p class="pv-grande">Iniciativa <b id="hIni">–</b> <span class="nota" id="hTurno"></span></p>
           <p class="nota">Modificador de iniciativa (por Destreza): <b id="hModIni">+0</b></p>
           <p class="nota">Mov: <b id="hMov">30/30 ft</b> <span id="hDiag"></span></p>
+          <p class="nota">Sentidos: <b id="hSentidos">Visión normal (0 ft)</b></p>
           <div class="acciones" id="jTurnoAcc" hidden>
             <button class="btn primario" id="bTerminarTurno" type="button">Terminar turno</button>
           </div>
@@ -319,6 +370,7 @@
 
       <section class="tarjeta">
         <h2>Mesa</h2>
+        <p class="luz-banner solo-jugador" id="estadoLuzMesa" aria-live="polite" hidden></p>
         <p class="turno-banner" id="estadoCombateMesa" aria-live="polite" hidden></p>
         <p class="nota" id="notaMesa" hidden>Para conocer la salud o el estado de una criatura, pregunta al DM.</p>
         <ul class="lista" id="jugadores"></ul>
@@ -331,6 +383,7 @@
 
       <section class="tarjeta ancha" id="cEscena">
         <h2 id="escTitulo">Escena</h2>
+        <p class="luz-banner" id="estadoLuzEscena" aria-live="polite" hidden></p>
         <p class="turno-banner" id="turnoEscena" aria-live="polite" hidden></p>
         <div class="acciones oa-escena-acciones" id="jTurnoMapaAcc" hidden>
           <button class="btn primario mini" id="bTerminarTurnoMapa" type="button">Terminar turno</button>
@@ -349,7 +402,27 @@
     <p class="nota">Solo lo básico. Podrás editar todo después en tu hoja.</p>
     <label>Nombre<input name="nombre" required maxlength="40" placeholder="Thorin Escudo de Roble"></label>
     <label>Clase y nivel<input name="clase" maxlength="60" placeholder="Paladín 6 / Bardo 1"></label>
-    <label>Raza / Linaje<input name="raza" maxlength="60" placeholder="Elfo del bosque"></label>
+    <label>Raza / Linaje<input name="raza" maxlength="60" list="listaRazas" placeholder="Elfo del bosque, Humano, Enano…"></label>
+    <p class="nota" id="pjVisionSug">Sugerencia automática según raza (editable debajo).</p>
+    <div class="campos">
+      <label>Alcance de sentidos
+        <select name="visionRangeFt">
+          <option value="0" selected>0 ft (Sin visión oscura)</option>
+          <option value="30">30 ft</option>
+          <option value="60">60 ft</option>
+          <option value="120">120 ft</option>
+        </select>
+      </label>
+      <label>Modo de percepción
+        <select name="visionMode">
+          <option value="normal" selected>Visión normal</option>
+          <option value="darkvision">Visión en la oscuridad</option>
+          <option value="blindsight">Vista ciega</option>
+          <option value="tremorsense">Sentir vibraciones</option>
+          <option value="truesight">Visión verdadera</option>
+        </select>
+      </label>
+    </div>
     <div class="campos">
       <label>HP actuales<input name="vida" type="number" min="0" value="10" inputmode="numeric"></label>
       <label>HP máximos<input name="vidaMax" type="number" min="1" value="10" inputmode="numeric"></label>
@@ -380,6 +453,35 @@
     <button type="button" class="btn dano" id="borrarSi">Eliminar</button>
   </menu>
 </dialog>
+
+<datalist id="listaRazas">
+  <option value="Humano">
+  <option value="Elfo">
+  <option value="Elfo del bosque">
+  <option value="Alto elfo">
+  <option value="Elfo oscuro (Drow)">
+  <option value="Enano">
+  <option value="Tiefling">
+  <option value="Semielfo">
+  <option value="Semiorco">
+  <option value="Gnomo">
+  <option value="Gnomo de las profundidades">
+  <option value="Mediano">
+  <option value="Dracónido">
+  <option value="Aasimar">
+  <option value="Goblin">
+  <option value="Kobold">
+  <option value="Orco">
+  <option value="Duergar">
+  <option value="Esqueleto">
+  <option value="Zombi">
+  <option value="Bandido">
+  <option value="Guardia">
+  <option value="Bestia">
+  <option value="Murciélago gigante">
+  <option value="Demonio">
+  <option value="Diablo">
+</datalist>
 
 <div class="aviso" id="aviso" role="status"></div>
 <script type="module" src="app.js"></script>
