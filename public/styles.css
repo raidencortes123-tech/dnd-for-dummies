@@ -247,6 +247,25 @@ abbr{text-decoration:none}
 #slotEntrada .escenario{margin:.8rem 0}
 .caja-insp:has(.escenario.con3d) #eRes{display:none}
 
+/* Combate por turnos */
+.dm-combate{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem 1rem;
+  margin:.75rem 0 1rem;padding:.8rem;border:1px solid var(--borde);border-radius:12px;background:#0c112466}
+.dm-combate h3{margin-bottom:.15rem}
+.dm-combate .acciones{margin-top:0}
+#dmCombateEstado{margin:0}
+.turno-banner{margin:.4rem 0 .75rem;padding:.55rem .8rem;border:1px solid var(--bronce);border-left:4px solid var(--oro);
+  border-radius:10px;background:#141a2f;color:var(--perg);font-weight:700}
+.turno-banner.mio{border-color:var(--oro);border-left-color:var(--magia);background:#262248;color:var(--oro);box-shadow:0 0 16px #9a8cff33}
+.turno-banner.pausa{border-left-color:var(--perg2);color:var(--perg2)}
+.jug.turno-actual{border-color:var(--oro);background:#1e2144;box-shadow:0 0 14px #e0bf7433}
+.jug.turno-actual.pausa{border-color:var(--magia);background:#161a36;box-shadow:none}
+.badge-turno{display:inline-block;margin-left:.4rem;padding:.05rem .5rem;border:1px solid var(--oro);border-radius:99px;
+  background:#2a2440;color:var(--oro);font-size:.78rem;vertical-align:middle}
+.badge-turno.pausa{border-color:var(--perg2);color:var(--perg2);background:transparent}
+.ficha.turno-actual{box-shadow:0 0 0 3px var(--oro),0 0 16px #e0bf74aa;z-index:2}
+.ficha.mia.turno-actual{box-shadow:0 0 0 3px var(--oro),0 0 0 6px var(--magia),0 0 18px #e0bf74aa}
+.ficha.bloqueada{cursor:not-allowed;opacity:.78}
+
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }

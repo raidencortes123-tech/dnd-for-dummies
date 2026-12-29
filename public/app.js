@@ -48,9 +48,23 @@ const LS = { pers: "dnd_personajes", ult: "dnd_ultimo", dm: "dnd_mesas_dm", entr
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 
-const S = { codigo: null, mesa: null, yo: null, unsubs: [], dado: 20, cargado: false, escenaUrl: "", monstruos: [], fichas: [], jugadores: [], filas: 11, arrastre: false };
+const S = {
+  codigo: null, mesa: null, yo: null, unsubs: [], dado: 20, cargado: false,
+  escenaUrl: "", monstruos: [], fichas: [], jugadores: [], filas: 11, arrastre: false,
+  listo: { mesa: false, jugadores: false, monstruos: false }
+};
 const RETRASO = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1000;
 const refJug = (id) => doc(db, "mesas", S.codigo, "jugadores", id);
+const velocidadDe = (p) => Math.max(0, ent(p?.vel, 30));
+function normalizarMesa(data) {
+  const d = data && typeof data === "object" ? data : {};
+  return {
+    ...d,
+    combatActive: Boolean(d.combatActive),
+    turnOrder: Array.isArray(d.turnOrder) ? d.turnOrder.map(String).filter(Boolean) : [],
+    activeTurnId: typeof d.activeTurnId === "string" && d.activeTurnId ? d.activeTurnId : null
+  };
+}
 
 function vista(n) {
   $$("[data-vista]").forEach((e) => { e.hidden = e.dataset.vista !== n; });
@@ -173,9 +187,16 @@ $("#fCrear").addEventListener("submit", async (e) => {
   try {
     if ((await getDoc(doc(db, "mesas", codigo))).exists()) return aviso("Ese código ya está en uso. Prueba con otro.");
     const clave = codigoAzar();
-    const mesa = { nombre, modo: "dm-humano", dmHash: await hashClave(codigo, clave) };
+    const mesa = {
+      nombre,
+      modo: "dm-humano",
+      dmHash: await hashClave(codigo, clave),
+      combatActive: false,
+      turnOrder: [],
+      activeTurnId: null
+    };
     await setDoc(doc(db, "mesas", codigo), { ...mesa, creada: serverTimestamp() });
-    S.codigo = codigo; S.mesa = mesa;
+    S.codigo = codigo; S.mesa = normalizarMesa(mesa);
     guardarDm(codigo, { id: rid(), nombre: $("#cDmNombre").value.trim() || "DM", clave });
     history.replaceState(null, "", `?mesa=${codigo}`);
     await entrarComoDm();
@@ -193,7 +214,7 @@ $("#fDm").addEventListener("submit", async (e) => {
     // Las mesas creadas antes de esta versión no tienen clave: la primera que se escriba queda registrada.
     if (!mesa.dmHash) await setDoc(doc(db, "mesas", codigo), { dmHash: hash }, { merge: true });
     else if (mesa.dmHash !== hash) return aviso("La clave de DM no coincide.");
-    S.codigo = codigo; S.mesa = mesa;
+    S.codigo = codigo; S.mesa = normalizarMesa(mesa);
     guardarDm(codigo, { id: sesionDm(codigo)?.id ?? rid(), nombre: sesionDm(codigo)?.nombre ?? "DM", clave });
     history.replaceState(null, "", `?mesa=${codigo}`);
     await entrarComoDm();
@@ -209,7 +230,7 @@ async function abrirMesa(c, porEnlace = false) {
   try {
     const s = await getDoc(doc(db, "mesas", codigo));
     if (!s.exists()) { vista("inicio"); return aviso(`No encontramos la mesa ${codigo}. Revisa el código.`); }
-    S.codigo = codigo; S.mesa = s.data();
+    S.codigo = codigo; S.mesa = normalizarMesa(s.data());
     history.replaceState(null, "", `?mesa=${codigo}`);
     // Solo el enlace devuelve al DM a su panel; el formulario de código es siempre de jugador.
     if (porEnlace && sesionDm(codigo)) return await entrarComoDm();
@@ -443,6 +464,9 @@ async function escribirJugador() {
 }
 async function entrar(p) {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
+  arr = null; S.arrastre = false;
+  S.listo = { mesa: false, jugadores: false, monstruos: false };
+  S.mesa = normalizarMesa(S.mesa);
   const esDm = p.rol === "dm";
   if (esDm) {
     S.yo = { ...normalizar(p), rol: "dm", iniciativa: p.iniciativa ?? null, d20: p.d20 ?? null };
@@ -452,7 +476,14 @@ async function entrar(p) {
     const base = normalizar(p);
     const iniciativa = p.iniciativa === null || p.iniciativa === undefined ? null : Math.max(0, ent(p.iniciativa, 0));
     const d20 = p.d20 === null || p.d20 === undefined ? null : rango(ent(p.d20, 1), 1, 20);
-    S.yo = { ...base, rol: "jugador", iniciativa, d20 };
+    let movementRemainingFt = base.vel;
+    if (S.mesa.combatActive) {
+      const prev = await getDoc(refJug(base.id)).catch(() => null);
+      if (prev?.exists() && typeof prev.data().movementRemainingFt === "number") {
+        movementRemainingFt = Math.max(0, ent(prev.data().movementRemainingFt, base.vel));
+      }
+    }
+    S.yo = { ...base, rol: "jugador", iniciativa, d20, movementRemainingFt };
     persistirLocal();
     try {
       await escribirJugador();
@@ -472,12 +503,12 @@ async function entrar(p) {
   S.escenaUrl = ""; S.monstruos = []; S.fichas = []; S.jugadores = [];
   $("#tablero").hidden = true; $("#mapa").removeAttribute("src"); $("#escVacio").hidden = false;
   $("#dNum").textContent = "–"; $("#res").className = "resultado"; $("#d3").className = "dado3d";
-  pintarHoja(); syncModo();
+  pintarHoja(); pintarCombate(); syncModo();
   S.cargado = false;
   S.unsubs = [
     onSnapshot(collection(db, "mesas", S.codigo, "jugadores"), pintarJugadores, errorRed),
     onSnapshot(query(collection(db, "mesas", S.codigo, "tiradas"), orderBy("ts", "desc"), limit(40)), pintarHistorial, errorRed),
-    onSnapshot(doc(db, "mesas", S.codigo), pintarEscena, errorRed),
+    onSnapshot(doc(db, "mesas", S.codigo), pintarMesaDoc, errorRed),
     onSnapshot(collection(db, "mesas", S.codigo, "fichas"), (snap) => {
       S.fichas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       if (!S.arrastre) pintarFichas();
@@ -496,6 +527,7 @@ function datosPublicos() {
   const y = normalizar(S.yo);
   const iniciativa = S.yo.iniciativa === null || S.yo.iniciativa === undefined ? null : Math.max(0, ent(S.yo.iniciativa, 0));
   const d20 = S.yo.d20 === null || S.yo.d20 === undefined ? null : rango(ent(S.yo.d20, 1), 1, 20);
+  const movementRemainingFt = Math.max(0, ent(S.yo.movementRemainingFt, y.vel));
   const datos = {
     nombre: y.nombre || "Aventurero",
     clase: y.clase,
@@ -505,6 +537,7 @@ function datosPublicos() {
     rol: "jugador",
     iniciativa,
     d20,
+    movementRemainingFt,
     nota: y.nota,
     inspiracion: y.inspiracion,
     intel: y.intel,
@@ -516,7 +549,7 @@ function datosPublicos() {
 }
 function persistirLocal() {
   if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
-  const { iniciativa, d20, ...p } = normalizar(S.yo); // el turno pertenece a la mesa, no al personaje
+  const { iniciativa, d20, movementRemainingFt, ...p } = normalizar(S.yo); // el estado de mesa/combate no se guarda en la plantilla local
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
   guardar(LS.pers, l); guardar(LS.ult, p.id);
@@ -560,6 +593,7 @@ function pintarHoja() {
   $("#hPasiva").textContent = Math.max(0, 10 + bono(y.hab, "percepcion", "sab"));
   $("#hModIni").textContent = signo(y.mod);
   $("#hIni").textContent = y.iniciativa ?? "–";
+  $("#hMov").textContent = Math.max(0, ent(y.movementRemainingFt, velocidadDe(y)));
   $("#hInsp").textContent = y.inspiracion; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
   $("#hVida").textContent = `${y.vida} / ${y.vidaMax}${y.temp ? ` (+${y.temp} temporales)` : ""}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
@@ -609,6 +643,9 @@ $("#cHoja").addEventListener("change", (e) => {
     } else if (campo === "vidaMax") {
       const vidaMax = Math.max(1, valor);
       cambiar({ vidaMax, vida: Math.min(y.vida, vidaMax) });
+    } else if (campo === "vel") {
+      const vel = Math.max(0, valor);
+      cambiar(S.mesa?.combatActive ? { vel } : { vel, movementRemainingFt: vel });
     } else {
       cambiar({ [campo]: valor });
     }
@@ -764,44 +801,265 @@ $("#bIni").onclick = async () => {
   guardarEntrada(yo.id, { dado: r.dado, mod: yo.mod, total: r.total, crit: r.crit, publicada: true });
 };
 
-/* ---------- Tiempo real: jugadores e historial ---------- */
+/* ---------- Tiempo real: jugadores, combate e historial ---------- */
 const pasivaDe = (j) => (j.attr ? Math.max(0, 10 + modDe(j.attr.sab) + (j.hab?.includes("percepcion") ? j.comp : 0)) : "–");
+
+// Prioridad de turnos: 20 natural primero, luego mayor resultado, luego mayor d20 y al final alfabético.
+const claveTurno = (j) => [j.rol === "dm" ? 1 : 0, j.d20 === 20 ? 1 : 0, j.iniciativa ?? -1, j.d20 ?? 0];
+function compararParticipantes(a, b) {
+  const x = claveTurno(a), y = claveTurno(b), i = x.findIndex((v, k) => v !== y[k]);
+  return i < 0 ? String(a.nombre ?? "").localeCompare(String(b.nombre ?? "")) : y[i] - x[i];
+}
+function participantesCombate() {
+  const jugs = S.jugadores.filter((j) => j.rol !== "dm");
+  const mons = S.monstruos.filter((m) => m.visible || m.iniciativa != null).map((m) => ({ ...m, rol: "criatura" }));
+  return [...jugs, ...mons].sort(compararParticipantes);
+}
+const construirTurnOrder = () => participantesCombate().map((p) => p.id);
+function participantePorId(id) {
+  if (!id) return null;
+  const j = S.jugadores.find((x) => x.id === id && x.rol !== "dm");
+  if (j) return j;
+  const m = S.monstruos.find((x) => x.id === id);
+  return m ? { ...m, rol: "criatura" } : null;
+}
+function nombreTurnoVisible(id) {
+  const p = participantePorId(id);
+  if (!p) return "Sin definir";
+  if (p.rol === "criatura" && !p.visible && S.yo?.rol !== "dm") return "Criatura oculta";
+  return p.nombre || "Sin nombre";
+}
+
+function pintarCombate() {
+  if (!S.mesa) return;
+  const dm = S.yo?.rol === "dm";
+  const activa = Boolean(S.mesa.combatActive);
+  const ordenBase = S.mesa.turnOrder.length ? S.mesa.turnOrder : construirTurnOrder();
+  const activeId = S.mesa.activeTurnId;
+  const idx = activeId ? ordenBase.indexOf(activeId) : -1;
+  const nombreActivo = activeId ? nombreTurnoVisible(activeId) : "";
+  const hayParticipantes = participantesCombate().length > 0;
+
+  $("#bCombateToggle").textContent = activa ? "Pausar combate" : (activeId ? "Reanudar combate" : "Iniciar combate");
+  $("#bSigTurno").disabled = !(hayParticipantes && (activa || activeId));
+  $("#bReiniciarRonda").disabled = !hayParticipantes;
+  const posTxt = idx >= 0 ? ` (${idx + 1}/${ordenBase.length})` : "";
+  $("#dmCombateEstado").textContent = activeId
+    ? (activa ? `Combate activo · Turno actual: ${nombreActivo}${posTxt}` : `Combate en pausa · Turno en espera: ${nombreActivo}${posTxt}`)
+    : "Combate inactivo. Inicia cuando estén listos los participantes.";
+
+  const bannerMesa = $("#estadoCombateMesa");
+  const bannerEscena = $("#turnoEscena");
+  if (!activa && !activeId) {
+    bannerMesa.hidden = true;
+    bannerEscena.hidden = true;
+    return;
+  }
+  const esMio = !dm && activeId === S.yo?.id;
+  const clase = "turno-banner" + (activa ? (esMio ? " mio" : "") : " pausa");
+  bannerMesa.hidden = false;
+  bannerMesa.className = clase;
+  bannerMesa.textContent = activa
+    ? (esMio ? `⚔️ Combate activo · ¡Es tu turno!${posTxt}` : `⚔️ Combate activo · Turno actual: ${nombreActivo}${posTxt}`)
+    : `⏸️ Combate en pausa · Turno en espera: ${nombreActivo}${posTxt}`;
+
+  bannerEscena.hidden = false;
+  bannerEscena.className = clase;
+  if (!activa) {
+    bannerEscena.textContent = `⏸️ Combate en pausa · Turno en espera: ${nombreActivo} · Movimiento libre en el mapa.`;
+  } else if (esMio) {
+    bannerEscena.textContent = "⚔️ Combate activo · ¡Es tu turno! Puedes mover tu ficha en el mapa.";
+  } else if (dm) {
+    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · El DM mantiene control de todas las fichas.`;
+  } else {
+    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · Movimiento en el mapa bloqueado hasta tu turno.`;
+  }
+}
+
+let syncCombateEnCurso = false;
+async function sincronizarOrdenCombate() {
+  if (S.yo?.rol !== "dm" || !S.codigo || !S.mesa) return;
+  if (!S.listo.mesa || !S.listo.jugadores || !S.listo.monstruos) return;
+  const tieneCombate = S.mesa.combatActive || S.mesa.activeTurnId != null || S.mesa.turnOrder.length > 0;
+  if (!tieneCombate || syncCombateEnCurso) return;
+
+  const nuevoOrden = construirTurnOrder();
+  let nuevoActivo = S.mesa.activeTurnId;
+  let nuevoCombatActive = S.mesa.combatActive;
+
+  if (!nuevoOrden.length) {
+    nuevoActivo = null;
+    nuevoCombatActive = false;
+  } else if (!nuevoActivo || !nuevoOrden.includes(nuevoActivo)) {
+    const viejoOrden = S.mesa.turnOrder;
+    const viejoIdx = viejoOrden.indexOf(nuevoActivo);
+    let reemplazo = null;
+    if (viejoIdx >= 0) {
+      for (let k = 1; k <= viejoOrden.length; k++) {
+        const cand = viejoOrden[(viejoIdx + k) % viejoOrden.length];
+        if (nuevoOrden.includes(cand)) { reemplazo = cand; break; }
+      }
+    }
+    nuevoActivo = reemplazo ?? nuevoOrden[0];
+  }
+
+  const cambioOrden = nuevoOrden.length !== S.mesa.turnOrder.length || nuevoOrden.some((id, i) => id !== S.mesa.turnOrder[i]);
+  const cambioActivo = nuevoActivo !== S.mesa.activeTurnId;
+  const cambioEstado = nuevoCombatActive !== S.mesa.combatActive;
+  if (!cambioOrden && !cambioActivo && !cambioEstado) return;
+
+  syncCombateEnCurso = true;
+  try {
+    await updateDoc(doc(db, "mesas", S.codigo), {
+      combatActive: nuevoCombatActive,
+      turnOrder: nuevoOrden,
+      activeTurnId: nuevoActivo
+    });
+  } catch (err) {
+    errorRed(err);
+  } finally {
+    syncCombateEnCurso = false;
+  }
+}
+
+let combateOcupado = false;
+async function reiniciarMovimientos(soloSiFalta = false) {
+  const jugs = S.jugadores.filter((j) => j.rol !== "dm" && (!soloSiFalta || typeof j.movementRemainingFt !== "number"));
+  const mons = S.monstruos.filter((m) => !soloSiFalta || typeof m.movementRemainingFt !== "number");
+  const ignoraFaltante = (err) => { if (err?.code !== "not-found") throw err; };
+  await Promise.all([
+    ...jugs.map((j) => updateDoc(refJug(j.id), { movementRemainingFt: velocidadDe(j) }).catch(ignoraFaltante)),
+    ...mons.map((m) => updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), { movementRemainingFt: velocidadDe(m) }).catch(ignoraFaltante))
+  ]);
+}
+
+$("#bCombateToggle").onclick = async () => {
+  if (S.yo?.rol !== "dm" || !S.codigo || combateOcupado) return;
+  combateOcupado = true;
+  try {
+    if (S.mesa?.combatActive) {
+      await updateDoc(doc(db, "mesas", S.codigo), { combatActive: false });
+      aviso("Combate en pausa.");
+      return;
+    }
+    const orden = construirTurnOrder();
+    if (!orden.length) return aviso("Agrega al menos un jugador o enemigo visible antes de iniciar el combate.");
+    const esInicioNuevo = !S.mesa?.activeTurnId || !orden.includes(S.mesa.activeTurnId);
+    const activeTurnId = esInicioNuevo ? orden[0] : S.mesa.activeTurnId;
+    await reiniciarMovimientos(!esInicioNuevo);
+    await updateDoc(doc(db, "mesas", S.codigo), { combatActive: true, turnOrder: orden, activeTurnId });
+    aviso(esInicioNuevo ? `Combate iniciado. Turno de ${nombreTurnoVisible(activeTurnId)}.` : "Combate reanudado.");
+  } catch (err) {
+    errorRed(err);
+  } finally {
+    combateOcupado = false;
+  }
+};
+
+$("#bSigTurno").onclick = async () => {
+  if (S.yo?.rol !== "dm" || !S.codigo || combateOcupado) return;
+  const orden = construirTurnOrder();
+  if (!orden.length) return aviso("No hay participantes en el orden de turnos.");
+  combateOcupado = true;
+  try {
+    const idx = orden.indexOf(S.mesa?.activeTurnId);
+    const nextId = orden[idx >= 0 ? (idx + 1) % orden.length : 0];
+    await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: nextId });
+    aviso(`Turno de ${nombreTurnoVisible(nextId)}.`);
+  } catch (err) {
+    errorRed(err);
+  } finally {
+    combateOcupado = false;
+  }
+};
+
+$("#bReiniciarRonda").onclick = async () => {
+  if (S.yo?.rol !== "dm" || !S.codigo || combateOcupado) return;
+  const orden = construirTurnOrder();
+  if (!orden.length) return aviso("No hay participantes para reiniciar la ronda.");
+  combateOcupado = true;
+  try {
+    const firstId = orden[0] ?? null;
+    await reiniciarMovimientos(false);
+    await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: firstId });
+    aviso(firstId ? `Ronda reiniciada. Turno de ${nombreTurnoVisible(firstId)}.` : "Ronda reiniciada.");
+  } catch (err) {
+    errorRed(err);
+  } finally {
+    combateOcupado = false;
+  }
+};
 
 function pintarJugadores(snap) {
   S.jugadores = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  S.listo.jugadores = true;
   const yoDoc = S.jugadores.find((j) => j.id === S.yo?.id);
-  if (yoDoc && S.yo.rol !== "dm" && (yoDoc.inspiracion || 0) !== (S.yo.inspiracion || 0)) {
-    S.yo.inspiracion = yoDoc.inspiracion || 0; persistirLocal(); pintarHoja();
+  if (yoDoc && S.yo.rol !== "dm") {
+    let refrescar = false;
+    if ((yoDoc.inspiracion || 0) !== (S.yo.inspiracion || 0)) {
+      S.yo.inspiracion = yoDoc.inspiracion || 0;
+      persistirLocal();
+      refrescar = true;
+    }
+    if (typeof yoDoc.movementRemainingFt === "number" && yoDoc.movementRemainingFt !== S.yo.movementRemainingFt) {
+      S.yo.movementRemainingFt = Math.max(0, ent(yoDoc.movementRemainingFt, velocidadDe(S.yo)));
+      refrescar = true;
+    }
+    if (refrescar) pintarHoja();
   }
+  pintarCombate();
   pintarMesa();
+  if (!S.arrastre) pintarFichas();
+  sincronizarOrdenCombate();
 }
 
 // Mesa: jugadores y criaturas "Mostradas" en un solo orden de turnos. El jugador no ve HP, CA ni notas del DM.
 function pintarMesa() {
   const dm = S.yo?.rol === "dm";
-  // Prioridad: 20 natural, luego mayor resultado y, en empate, mayor dado.
-  const clave = (j) => [j.rol === "dm" ? 1 : 0, j.d20 === 20 ? 1 : 0, j.iniciativa ?? -1, j.d20 ?? 0];
-  const comparar = (a, b) => {
-    const x = clave(a), y = clave(b), i = x.findIndex((v, k) => v !== y[k]);
-    return i < 0 ? String(a.nombre ?? "").localeCompare(String(b.nombre ?? "")) : y[i] - x[i];
+  const ordenIds = S.mesa?.turnOrder ?? [];
+  const indiceEnOrden = (id) => { const i = ordenIds.indexOf(id); return i < 0 ? 1e9 : i; };
+  const compararConOrden = (a, b) => {
+    if (a.rol === "dm" || b.rol === "dm") return (b.rol === "dm" ? 1 : 0) - (a.rol === "dm" ? 1 : 0);
+    if (ordenIds.length) {
+      const ia = indiceEnOrden(a.id), ib = indiceEnOrden(b.id);
+      if (ia !== ib) return ia - ib;
+    }
+    return compararParticipantes(a, b);
   };
   const cria = S.monstruos.filter((m) => dm || m.visible).map((m) => ({ ...m, rol: "criatura" }));
-  const arr = [...S.jugadores, ...cria].sort(comparar);
-  const turnos = arr.filter((j) => j.rol !== "dm" && j.iniciativa != null);
+  const arr = [...S.jugadores, ...cria].sort(compararConOrden);
+  const turnos = arr.filter((j) => j.rol !== "dm" && (j.iniciativa != null || ordenIds.includes(j.id)));
   const pos = turnos.findIndex((j) => j.id === S.yo?.id);
-  $("#hTurno").textContent = pos < 0 ? "" : `Turno ${pos + 1} de ${turnos.length}`;
+  const baseTurno = pos < 0 ? "" : `Turno ${pos + 1} de ${turnos.length}`;
+  if (S.mesa?.combatActive && S.mesa.activeTurnId) {
+    const sufijo = S.mesa.activeTurnId === S.yo?.id ? "¡Es tu turno!" : `Turno de ${nombreTurnoVisible(S.mesa.activeTurnId)}`;
+    $("#hTurno").textContent = baseTurno ? `${baseTurno} · ${sufijo}` : sufijo;
+  } else {
+    $("#hTurno").textContent = baseTurno;
+  }
   $("#notaMesa").hidden = dm || !cria.length;
   const critico = (j) => (j.d20 === 20 ? `<small class="critico">★ 20 natural: actúa primero</small>` : "");
+  const activa = Boolean(S.mesa?.combatActive);
+  const badgeTurno = (j) => {
+    if (j.rol === "dm" || j.id !== S.mesa?.activeTurnId) return "";
+    return `<span class="badge-turno${activa ? "" : " pausa"}">${activa ? "Turno actual" : "En espera"}</span>`;
+  };
   $("#jugadores").innerHTML = arr.length ? arr.map((j) => {
     const mio = j.id === S.yo?.id ? " mio" : "";
+    const esTurno = j.rol !== "dm" && j.id === S.mesa?.activeTurnId;
+    const clsTurno = esTurno ? (activa ? " turno-actual" : " turno-actual pausa") : "";
     if (j.rol === "dm") return `<li class="jug${mio}"><span class="ini">DM</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Director de juego</small></div></li>`;
-    if (j.rol === "criatura") return `<li class="jug cria${j.visible ? "" : " oculto"}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}</small>${critico(j)}</div>${dm ? `<span class="pv"><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
+    if (j.rol === "criatura") {
+      const vel = velocidadDe(j), mov = Math.max(0, ent(j.movementRemainingFt, vel));
+      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov. ${mov}/${vel} pies` : ""}</small>${critico(j)}</div>${dm ? `<span class="pv"><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
+    }
     const vidaMax = Math.max(1, ent(j.vidaMax, 10));
     const vida = rango(ent(j.vida, vidaMax), 0, vidaMax);
     const pct = rango((vida / vidaMax) * 100, 0, 100);
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
-    return `<li class="jug${mio}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}</strong>
-      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Velocidad ${esc(j.vel ?? "–")} pies</small>` : ""}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+    const vel = velocidadDe(j), mov = Math.max(0, ent(j.movementRemainingFt, vel));
+    return `<li class="jug${mio}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong>
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} pies · Mov. ${mov}/${vel} pies</small>` : (mio ? `<small>Mov. ${mov}/${vel} pies</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
       <span class="pv">${vida}/${vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
@@ -894,6 +1152,21 @@ $("#mapa").onerror = () => {
   $("#escVacio").textContent = "No se pudo cargar la imagen. Revisa que el enlace sea directo a una imagen y que el sitio permita mostrarla.";
 };
 
+function pintarMesaDoc(snap) {
+  if (!snap.exists()) return;
+  S.mesa = normalizarMesa(snap.data());
+  S.listo.mesa = true;
+  pintarEscena(snap);
+  if (S.arrastre && arr && !puedeMoverFicha(arr.id)) {
+    arr = null;
+    S.arrastre = false;
+  }
+  pintarCombate();
+  pintarMesa();
+  if (!S.arrastre) pintarFichas();
+  sincronizarOrdenCombate();
+}
+
 function pintarEscena(snap) {
   const e = snap.data()?.escena, ok = !!(e && urlSegura(e.url));
   const clave = ok ? e.url + "|" + (e.titulo || "") : "";
@@ -908,10 +1181,13 @@ function pintarEscena(snap) {
 
 function pintarEnemigos(snap) {
   S.monstruos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  S.listo.monstruos = true;
   if (!S.arrastre) pintarFichas();
   const dm = S.yo?.rol === "dm";
   const lista = S.monstruos;
+  pintarCombate();
   pintarMesa();
+  sincronizarOrdenCombate();
   if (!dm) return; // el jugador ve las criaturas solo en la Mesa, sin HP, CA ni notas
   $("#enemigos").innerHTML = lista.length ? lista.map((m) => {
     if (!dm) return `<li class="mon"><strong>${esc(m.nombre)}</strong></li>`;
@@ -953,7 +1229,8 @@ $("#fMon").addEventListener("submit", async (e) => {
     const n0 = S.monstruos.length;
     await Promise.all(nombres.map(async (nom, i) => {
       const r = await addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
-        nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)), nota: f.get("nota").trim(), visible: true, orden: t0 + i
+        nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)), vel: 30, movementRemainingFt: 30,
+        nota: f.get("nota").trim(), visible: true, orden: t0 + i
       });
       const n = n0 + i;
       await setDoc(refFicha(r.id), { tipo: "enemigo", nombre: nom, x: n % COLS, y: Math.max(0, S.filas - 1 - Math.floor(n / COLS)) });
@@ -972,19 +1249,40 @@ async function crearFicha() {
     else await setDoc(refFicha(S.yo.id), { tipo: "jugador", nombre: S.yo.nombre, x: azar(6), y: 0 });
   } catch (err) { errorJugador(err, "colocar tu ficha en el mapa"); }
 }
+function puedeMoverFicha(id) {
+  if (!S.yo) return false;
+  if (S.yo.rol === "dm") return true;
+  if (id !== S.yo.id) return false;
+  return !(S.mesa?.combatActive && S.mesa.activeTurnId !== S.yo.id);
+}
 function pintarFichas() {
   const dm = S.yo?.rol === "dm";
+  const combate = Boolean(S.mesa?.combatActive);
+  const activoId = S.mesa?.activeTurnId;
   const lista = S.fichas.filter((f) => f.tipo === "jugador" || S.monstruos.some((m) => m.id === f.id && (dm || m.visible)));
   $("#fichas").innerHTML = lista.map((f) => {
-    const m = S.monstruos.find((x) => x.id === f.id), mia = f.id === S.yo?.id, mov = dm || mia;
-    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre)}"
+    const m = S.monstruos.find((x) => x.id === f.id);
+    const mia = f.id === S.yo?.id;
+    const mov = puedeMoverFicha(f.id);
+    const esTurno = combate && f.id === activoId;
+    const bloqueada = combate && mia && !mov;
+    const estadoTxt = esTurno ? " (Turno actual)" : bloqueada ? " (Bloqueada: espera tu turno)" : "";
+    return `<div class="ficha ${f.tipo}${mia ? " mia" : ""}${mov ? " mov" : ""}${bloqueada ? " bloqueada" : ""}${esTurno ? " turno-actual" : ""}${dm && m && m.hp <= 0 ? " caido" : ""}" data-id="${esc(f.id)}" title="${esc(f.nombre + estadoTxt)}"
       style="left:${((rango(f.x, 0, COLS - 1) + .5) * 100) / COLS}%;top:${((rango(f.y, 0, S.filas - 1) + .5) * 100) / S.filas}%">${esc(iniciales(f.nombre))}</div>`;
   }).join("");
 }
 let arr = null;
 $("#fichas").addEventListener("pointerdown", (e) => {
-  const el = e.target.closest(".ficha.mov"); if (!el) return;
-  arr = { el, id: el.dataset.id }; S.arrastre = true;
+  const el = e.target.closest(".ficha");
+  if (!el) return;
+  const id = el.dataset.id;
+  if (!puedeMoverFicha(id)) {
+    if (id === S.yo?.id && S.mesa?.combatActive) {
+      aviso(`No es tu turno. Turno actual: ${nombreTurnoVisible(S.mesa.activeTurnId)}.`);
+    }
+    return;
+  }
+  arr = { el, id }; S.arrastre = true;
   el.setPointerCapture(e.pointerId); el.classList.add("arr");
 });
 $("#fichas").addEventListener("pointermove", (e) => {
@@ -997,6 +1295,10 @@ async function soltar(e) {
   if (!arr) return;
   const r = $("#fichas").getBoundingClientRect(), id = arr.id;
   arr = null; S.arrastre = false;
+  if (!puedeMoverFicha(id)) {
+    pintarFichas();
+    return aviso("No es tu turno: movimiento cancelado.");
+  }
   const x = rango(Math.floor(((e.clientX - r.left) / r.width) * COLS), 0, COLS - 1);
   const y = rango(Math.floor(((e.clientY - r.top) / r.height) * S.filas), 0, S.filas - 1);
   const f = S.fichas.find((k) => k.id === id); if (f) { f.x = x; f.y = y; }
@@ -1044,10 +1346,14 @@ $("#bFb").onclick = () => window.open(
 
 $("#bSalir").onclick = async () => {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
+  arr = null; S.arrastre = false;
+  S.listo = { mesa: false, jugadores: false, monstruos: false };
   try { await deleteDoc(refJug(S.yo.id)); await deleteDoc(refFicha(S.yo.id)); } catch { /* sin conexión */ }
   if (S.yo.rol !== "dm") guardarEntrada(S.yo.id, null);
   delete document.body.dataset.rol;
   S.yo = null;
+  S.mesa = null;
+  S.codigo = null;
   history.replaceState(null, "", location.pathname);
   vista("inicio");
 };

@@ -109,6 +109,17 @@
       <section class="tarjeta ancha solo-dm" id="cDm" hidden>
         <h2>Panel del DM</h2>
         <p class="nota">Clave de DM: <b class="codigo" id="dmClave"></b>. Anótala para retomar la mesa en otro dispositivo y no la compartas.</p>
+        <div class="dm-combate">
+          <div>
+            <h3>Combate por turnos</h3>
+            <p class="nota" id="dmCombateEstado" aria-live="polite">Combate inactivo.</p>
+          </div>
+          <div class="acciones">
+            <button class="btn primario" id="bCombateToggle" type="button">Iniciar combate</button>
+            <button class="btn" id="bSigTurno" type="button" disabled>Avanzar turno</button>
+            <button class="btn sec" id="bReiniciarRonda" type="button" disabled>Reiniciar ronda</button>
+          </div>
+        </div>
         <div class="dm-cols">
           <div>
             <h3>Mapa o escena</h3>
@@ -178,6 +189,7 @@
           </div>
           <p class="pv-grande">Iniciativa <b id="hIni">–</b> <span class="nota" id="hTurno"></span></p>
           <p class="nota">Modificador de iniciativa (por Destreza): <b id="hModIni">+0</b></p>
+          <p class="nota">Movimiento restante: <b id="hMov">30</b> pies</p>
           <div class="insp">
             <span>Inspiración</span>
             <b id="hInsp">0</b>
@@ -301,6 +313,7 @@
 
       <section class="tarjeta">
         <h2>Mesa</h2>
+        <p class="turno-banner" id="estadoCombateMesa" aria-live="polite" hidden></p>
         <p class="nota" id="notaMesa" hidden>Para conocer la salud o el estado de una criatura, pregunta al DM.</p>
         <ul class="lista" id="jugadores"></ul>
       </section>
@@ -312,6 +325,7 @@
 
       <section class="tarjeta ancha" id="cEscena">
         <h2 id="escTitulo">Escena</h2>
+        <p class="turno-banner" id="turnoEscena" aria-live="polite" hidden></p>
         <p class="vacio" id="escVacio">Todavía no hay mapa en la escena.</p>
         <div class="tablero" id="tablero" hidden><img id="mapa" alt="Mapa de la escena actual" referrerpolicy="no-referrer"><div class="fichas" id="fichas"></div></div>
       </section>
