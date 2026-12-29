@@ -41,7 +41,10 @@ document.addEventListener("keydown", (e) => { if (e.target.type === "number" && 
 document.addEventListener("change", (e) => {
   const t = e.target; if (t.type !== "number") return;
   const min = t.min === "" ? 0 : +t.min;
-  if (t.value === "" || +t.value < min) t.value = min; else if (t.max !== "" && +t.value > +t.max) t.value = t.max;
+  if (t.value === "") t.value = t.dataset.def ?? min;
+  else if (+t.value < min) t.value = min;
+  else if (t.max !== "" && +t.value > +t.max) t.value = t.max;
+  if (t.step === "5") t.value = Math.max(min, Math.round(+t.value / 5) * 5);
 }, true);
 
 const LS = { pers: "dnd_personajes", ult: "dnd_ultimo", dm: "dnd_mesas_dm", entrada: "dnd_entradas" };
@@ -55,7 +58,32 @@ const S = {
 };
 const RETRASO = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1000;
 const refJug = (id) => doc(db, "mesas", S.codigo, "jugadores", id);
-const velocidadDe = (p) => Math.max(0, ent(p?.vel, 30));
+const PIES_POR_CASILLA = 5;
+function parseVelocidad(v) {
+  if (v === "" || v === null || v === undefined) return 30;
+  const s = String(v).trim();
+  if (!s) return 30;
+  const n = parseInt(s, 10);
+  if (Number.isNaN(n)) return 30;
+  return Math.max(5, Math.round(n / 5) * 5);
+}
+const velocidadDe = (p) => parseVelocidad(p?.speedFt ?? p?.vel);
+function calcularCostoMovimiento(x1, y1, x2, y2, diagonalStepsUsed = 0) {
+  const dx = Math.abs(x2 - x1);
+  const dy = Math.abs(y2 - y1);
+  const diag = Math.min(dx, dy);
+  const ortho = Math.abs(dx - dy);
+  const prevDiag = Math.max(0, ent(diagonalStepsUsed, 0));
+  const costDiag = diag === 0 ? 0 : (prevDiag === 0 ? 5 + (diag - 1) * 10 : diag * 10);
+  return { dx, dy, diag, ortho, costDiag, costo: ortho * PIES_POR_CASILLA + costDiag };
+}
+function calcularSaldoTrasCambioVelocidad(entidad, newSpeed, combatActive) {
+  const prevSpeed = velocidadDe(entidad);
+  const prevMov = Math.max(0, ent(entidad?.movementRemainingFt, prevSpeed));
+  if (!combatActive) return newSpeed;
+  if (newSpeed < prevSpeed) return Math.min(prevMov, newSpeed);
+  return prevMov >= prevSpeed ? newSpeed : prevMov;
+}
 function normalizarMesa(data) {
   const d = data && typeof data === "object" ? data : {};
   return {
@@ -121,6 +149,7 @@ function normalizar(raw) {
   const vida = rango(ent(p.vida, vidaMax), 0, vidaMax);
   const id = typeof p.id === "string" && p.id.trim() ? p.id.trim().replace(/\//g, "_") : rid();
   const nombre = String(p.nombre || p.jugador || "").trim();
+  const speedFt = parseVelocidad(p.speedFt ?? p.vel);
   const { jugador: _omit, ...resto } = p;
   return {
     ...resto,
@@ -134,7 +163,9 @@ function normalizar(raw) {
     px: Math.max(0, ent(p.px, 0)),
     comp: rango(ent(p.comp, 2), 0, 9),
     ca: Math.max(0, ent(p.ca, 10)),
-    vel: Math.max(0, ent(p.vel, 30)),
+    speedFt,
+    vel: speedFt,
+    diagonalStepsUsed: Math.max(0, ent(p.diagonalStepsUsed, 0)),
     vidaMax,
     vida,
     temp: Math.max(0, ent(p.temp, 0)),
@@ -155,7 +186,7 @@ function normalizar(raw) {
     inspiracion: Math.max(0, ent(p.inspiracion, 0))
   };
 }
-const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "px", "comp", "ca", "vel", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
+const CAMPOS_HOJA = ["raza", "trasfondo", "alineamiento", "px", "comp", "ca", "vel", "speedFt", "temp", "dg", "dgUsados", "exitos", "fallos", "muerte", "inventario", "attr", "mon", "salv", "hab"];
 
 /* ---------- Sesión de DM: crear o retomar ---------- */
 $("#cCodigo").value = codigoAzar();
@@ -430,6 +461,7 @@ function abrirDlg(p) {
     const norm = normalizar(p);
     ["nombre", "clase", "raza"].forEach((k) => { f.elements[k].value = norm[k] ?? ""; });
     f.elements.vida.value = norm.vida; f.elements.vidaMax.value = norm.vidaMax;
+    f.elements.speedFt.value = norm.speedFt;
     ATRIBUTOS.forEach((k) => { f.elements[k].value = norm.attr[k]; });
   }
   $("#dlg").showModal();
@@ -443,9 +475,11 @@ $("#fPj").addEventListener("submit", (e) => {
   if (!nombre) return aviso("Ponle un nombre a tu personaje.");
   const base = editando ? personajes().find((x) => x.id === editando) : null;
   const vidaMax = Math.max(1, ent(f.get("vidaMax"), 10));
+  const speedFt = parseVelocidad(f.get("speedFt"));
   const p = normalizar({
     ...base, id: base?.id ?? rid(), rol: "jugador", nombre, clase: String(f.get("clase") ?? "").trim(),
     raza: String(f.get("raza") ?? "").trim(), vidaMax, vida: rango(ent(f.get("vida"), vidaMax), 0, vidaMax),
+    speedFt, vel: speedFt,
     attr: Object.fromEntries(ATRIBUTOS.map((k) => [k, ent(f.get(k), 10)]))
   });
   $("#dlg").close();
@@ -476,14 +510,21 @@ async function entrar(p) {
     const base = normalizar(p);
     const iniciativa = p.iniciativa === null || p.iniciativa === undefined ? null : Math.max(0, ent(p.iniciativa, 0));
     const d20 = p.d20 === null || p.d20 === undefined ? null : rango(ent(p.d20, 1), 1, 20);
-    let movementRemainingFt = base.vel;
+    let movementRemainingFt = base.speedFt;
+    let diagonalStepsUsed = 0;
     if (S.mesa.combatActive) {
       const prev = await getDoc(refJug(base.id)).catch(() => null);
-      if (prev?.exists() && typeof prev.data().movementRemainingFt === "number") {
-        movementRemainingFt = Math.max(0, ent(prev.data().movementRemainingFt, base.vel));
+      if (prev?.exists()) {
+        const pd = prev.data();
+        if (typeof pd.movementRemainingFt === "number") {
+          movementRemainingFt = rango(ent(pd.movementRemainingFt, base.speedFt), 0, base.speedFt);
+        }
+        if (typeof pd.diagonalStepsUsed === "number") {
+          diagonalStepsUsed = Math.max(0, ent(pd.diagonalStepsUsed, 0));
+        }
       }
     }
-    S.yo = { ...base, rol: "jugador", iniciativa, d20, movementRemainingFt };
+    S.yo = { ...base, rol: "jugador", iniciativa, d20, movementRemainingFt, diagonalStepsUsed };
     persistirLocal();
     try {
       await escribirJugador();
@@ -527,7 +568,8 @@ function datosPublicos() {
   const y = normalizar(S.yo);
   const iniciativa = S.yo.iniciativa === null || S.yo.iniciativa === undefined ? null : Math.max(0, ent(S.yo.iniciativa, 0));
   const d20 = S.yo.d20 === null || S.yo.d20 === undefined ? null : rango(ent(S.yo.d20, 1), 1, 20);
-  const movementRemainingFt = Math.max(0, ent(S.yo.movementRemainingFt, y.vel));
+  const movementRemainingFt = rango(ent(S.yo.movementRemainingFt, y.speedFt), 0, y.speedFt);
+  const diagonalStepsUsed = Math.max(0, ent(S.yo.diagonalStepsUsed, 0));
   const datos = {
     nombre: y.nombre || "Aventurero",
     clase: y.clase,
@@ -537,7 +579,9 @@ function datosPublicos() {
     rol: "jugador",
     iniciativa,
     d20,
+    speedFt: y.speedFt,
     movementRemainingFt,
+    diagonalStepsUsed,
     nota: y.nota,
     inspiracion: y.inspiracion,
     intel: y.intel,
@@ -549,13 +593,15 @@ function datosPublicos() {
 }
 function persistirLocal() {
   if (S.yo.rol === "dm") return; // el DM no es un personaje guardado
-  const { iniciativa, d20, movementRemainingFt, ...p } = normalizar(S.yo); // el estado de mesa/combate no se guarda en la plantilla local
+  const { iniciativa, d20, movementRemainingFt, diagonalStepsUsed, ...p } = normalizar(S.yo); // el estado de mesa/combate no se guarda en la plantilla local
   const l = leer(LS.pers, []), i = l.findIndex((x) => x.id === p.id);
   if (i >= 0) l[i] = p; else l.push(p);
   guardar(LS.pers, l); guardar(LS.ult, p.id);
 }
 async function cambiar(parcial) {
   Object.assign(S.yo, parcial);
+  const yoArr = S.jugadores.find((j) => j.id === S.yo.id);
+  if (yoArr) Object.assign(yoArr, parcial);
   persistirLocal();
   try {
     const { actualizado, ...datos } = datosPublicos();
@@ -593,7 +639,11 @@ function pintarHoja() {
   $("#hPasiva").textContent = Math.max(0, 10 + bono(y.hab, "percepcion", "sab"));
   $("#hModIni").textContent = signo(y.mod);
   $("#hIni").textContent = y.iniciativa ?? "–";
-  $("#hMov").textContent = Math.max(0, ent(y.movementRemainingFt, velocidadDe(y)));
+  const vel = velocidadDe(y);
+  const mov = rango(ent(y.movementRemainingFt, vel), 0, vel);
+  const diag = Math.max(0, ent(y.diagonalStepsUsed, 0));
+  $("#hMov").textContent = `${mov}/${vel} ft`;
+  $("#hDiag").textContent = diag > 0 ? `(${diag} diag.)` : "";
   $("#hInsp").textContent = y.inspiracion; $("#bInsp").disabled = ocupado || !(y.inspiracion > 0);
   $("#hVida").textContent = `${y.vida} / ${y.vidaMax}${y.temp ? ` (+${y.temp} temporales)` : ""}`;
   const pct = rango((y.vida / y.vidaMax) * 100, 0, 100);
@@ -643,9 +693,13 @@ $("#cHoja").addEventListener("change", (e) => {
     } else if (campo === "vidaMax") {
       const vidaMax = Math.max(1, valor);
       cambiar({ vidaMax, vida: Math.min(y.vida, vidaMax) });
-    } else if (campo === "vel") {
-      const vel = Math.max(0, valor);
-      cambiar(S.mesa?.combatActive ? { vel } : { vel, movementRemainingFt: vel });
+    } else if (campo === "speedFt" || campo === "vel") {
+      const speedFt = parseVelocidad(t.value);
+      t.value = speedFt;
+      const movementRemainingFt = calcularSaldoTrasCambioVelocidad(y, speedFt, S.mesa?.combatActive);
+      cambiar({ speedFt, vel: speedFt, movementRemainingFt });
+      pintarCombate();
+      pintarMesa();
     } else {
       cambiar({ [campo]: valor });
     }
@@ -839,13 +893,18 @@ function pintarCombate() {
   const idx = activeId ? ordenBase.indexOf(activeId) : -1;
   const nombreActivo = activeId ? nombreTurnoVisible(activeId) : "";
   const hayParticipantes = participantesCombate().length > 0;
+  const activo = activeId ? participantePorId(activeId) : null;
+  const mostrarMovActivo = Boolean(activo) && (dm || activo.rol !== "criatura" || activo.visible);
+  const movActivoTxt = mostrarMovActivo
+    ? ` · Mov: ${rango(ent(activo.movementRemainingFt, velocidadDe(activo)), 0, velocidadDe(activo))}/${velocidadDe(activo)} ft`
+    : "";
 
   $("#bCombateToggle").textContent = activa ? "Pausar combate" : (activeId ? "Reanudar combate" : "Iniciar combate");
   $("#bSigTurno").disabled = !(hayParticipantes && (activa || activeId));
   $("#bReiniciarRonda").disabled = !hayParticipantes;
   const posTxt = idx >= 0 ? ` (${idx + 1}/${ordenBase.length})` : "";
   $("#dmCombateEstado").textContent = activeId
-    ? (activa ? `Combate activo · Turno actual: ${nombreActivo}${posTxt}` : `Combate en pausa · Turno en espera: ${nombreActivo}${posTxt}`)
+    ? (activa ? `Combate activo · Turno actual: ${nombreActivo}${posTxt}${movActivoTxt}` : `Combate en pausa · Turno en espera: ${nombreActivo}${posTxt}`)
     : "Combate inactivo. Inicia cuando estén listos los participantes.";
 
   const bannerMesa = $("#estadoCombateMesa");
@@ -860,7 +919,7 @@ function pintarCombate() {
   bannerMesa.hidden = false;
   bannerMesa.className = clase;
   bannerMesa.textContent = activa
-    ? (esMio ? `⚔️ Combate activo · ¡Es tu turno!${posTxt}` : `⚔️ Combate activo · Turno actual: ${nombreActivo}${posTxt}`)
+    ? (esMio ? `⚔️ Combate activo · ¡Es tu turno!${posTxt}${movActivoTxt}` : `⚔️ Combate activo · Turno actual: ${nombreActivo}${posTxt}${movActivoTxt}`)
     : `⏸️ Combate en pausa · Turno en espera: ${nombreActivo}${posTxt}`;
 
   bannerEscena.hidden = false;
@@ -868,11 +927,11 @@ function pintarCombate() {
   if (!activa) {
     bannerEscena.textContent = `⏸️ Combate en pausa · Turno en espera: ${nombreActivo} · Movimiento libre en el mapa.`;
   } else if (esMio) {
-    bannerEscena.textContent = "⚔️ Combate activo · ¡Es tu turno! Puedes mover tu ficha en el mapa.";
+    bannerEscena.textContent = `⚔️ Combate activo · ¡Es tu turno!${movActivoTxt} · Puedes mover tu ficha en el mapa.`;
   } else if (dm) {
-    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · Enemigos fuera de turno bloqueados (pausa el combate para mover libremente).`;
+    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo}${movActivoTxt} · Enemigos fuera de turno bloqueados (pausa el combate para mover libremente).`;
   } else {
-    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo} · Movimiento en el mapa bloqueado hasta tu turno.`;
+    bannerEscena.textContent = `⚔️ Combate activo · Turno actual: ${nombreActivo}${movActivoTxt} · Movimiento en el mapa bloqueado hasta tu turno.`;
   }
 }
 
@@ -910,6 +969,9 @@ async function sincronizarOrdenCombate() {
 
   syncCombateEnCurso = true;
   try {
+    if (cambioActivo && nuevoActivo && nuevoCombatActive) {
+      await restaurarTurnoParticipante(nuevoActivo);
+    }
     await updateDoc(doc(db, "mesas", S.codigo), {
       combatActive: nuevoCombatActive,
       turnOrder: nuevoOrden,
@@ -923,14 +985,34 @@ async function sincronizarOrdenCombate() {
 }
 
 let combateOcupado = false;
+const ignoraFaltante = (err) => { if (err?.code !== "not-found") throw err; };
+function payloadMovimiento(entidad, soloSiFalta) {
+  const speedFt = velocidadDe(entidad);
+  return {
+    speedFt,
+    vel: speedFt,
+    movementRemainingFt: soloSiFalta && typeof entidad.movementRemainingFt === "number"
+      ? rango(ent(entidad.movementRemainingFt, speedFt), 0, speedFt)
+      : speedFt,
+    diagonalStepsUsed: soloSiFalta && typeof entidad.diagonalStepsUsed === "number"
+      ? Math.max(0, ent(entidad.diagonalStepsUsed, 0))
+      : 0
+  };
+}
 async function reiniciarMovimientos(soloSiFalta = false) {
-  const jugs = S.jugadores.filter((j) => j.rol !== "dm" && (!soloSiFalta || typeof j.movementRemainingFt !== "number"));
-  const mons = S.monstruos.filter((m) => !soloSiFalta || typeof m.movementRemainingFt !== "number");
-  const ignoraFaltante = (err) => { if (err?.code !== "not-found") throw err; };
+  const necesitaReset = (e) => !soloSiFalta || typeof e.movementRemainingFt !== "number" || typeof e.diagonalStepsUsed !== "number" || typeof e.speedFt !== "number";
+  const jugs = S.jugadores.filter((j) => j.rol !== "dm" && necesitaReset(j));
+  const mons = S.monstruos.filter(necesitaReset);
   await Promise.all([
-    ...jugs.map((j) => updateDoc(refJug(j.id), { movementRemainingFt: velocidadDe(j) }).catch(ignoraFaltante)),
-    ...mons.map((m) => updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), { movementRemainingFt: velocidadDe(m) }).catch(ignoraFaltante))
+    ...jugs.map((j) => updateDoc(refJug(j.id), payloadMovimiento(j, soloSiFalta)).catch(ignoraFaltante)),
+    ...mons.map((m) => updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), payloadMovimiento(m, soloSiFalta)).catch(ignoraFaltante))
   ]);
+}
+async function restaurarTurnoParticipante(id) {
+  const j = S.jugadores.find((x) => x.id === id && x.rol !== "dm");
+  if (j) return updateDoc(refJug(j.id), payloadMovimiento(j, false)).catch(ignoraFaltante);
+  const m = S.monstruos.find((x) => x.id === id);
+  if (m) return updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), payloadMovimiento(m, false)).catch(ignoraFaltante);
 }
 
 $("#bCombateToggle").onclick = async () => {
@@ -964,6 +1046,7 @@ $("#bSigTurno").onclick = async () => {
   try {
     const idx = orden.indexOf(S.mesa?.activeTurnId);
     const nextId = orden[idx >= 0 ? (idx + 1) % orden.length : 0];
+    await restaurarTurnoParticipante(nextId);
     await updateDoc(doc(db, "mesas", S.codigo), { turnOrder: orden, activeTurnId: nextId });
     aviso(`Turno de ${nombreTurnoVisible(nextId)}.`);
   } catch (err) {
@@ -1001,9 +1084,17 @@ function pintarJugadores(snap) {
       persistirLocal();
       refrescar = true;
     }
-    if (typeof yoDoc.movementRemainingFt === "number" && yoDoc.movementRemainingFt !== S.yo.movementRemainingFt) {
-      S.yo.movementRemainingFt = Math.max(0, ent(yoDoc.movementRemainingFt, velocidadDe(S.yo)));
-      refrescar = true;
+    if (typeof yoDoc.speedFt === "number" || typeof yoDoc.vel === "number") {
+      const sp = velocidadDe(yoDoc);
+      if (sp !== S.yo.speedFt) { S.yo.speedFt = sp; S.yo.vel = sp; persistirLocal(); refrescar = true; }
+    }
+    if (typeof yoDoc.movementRemainingFt === "number") {
+      const m = rango(ent(yoDoc.movementRemainingFt, velocidadDe(S.yo)), 0, velocidadDe(S.yo));
+      if (m !== S.yo.movementRemainingFt) { S.yo.movementRemainingFt = m; refrescar = true; }
+    }
+    if (typeof yoDoc.diagonalStepsUsed === "number") {
+      const d = Math.max(0, ent(yoDoc.diagonalStepsUsed, 0));
+      if (d !== S.yo.diagonalStepsUsed) { S.yo.diagonalStepsUsed = d; refrescar = true; }
     }
     if (refrescar) pintarHoja();
   }
@@ -1050,16 +1141,20 @@ function pintarMesa() {
     const clsTurno = esTurno ? (activa ? " turno-actual" : " turno-actual pausa") : "";
     if (j.rol === "dm") return `<li class="jug${mio}"><span class="ini">DM</span><div class="datos"><strong>${esc(j.nombre)}</strong><small>Director de juego</small></div></li>`;
     if (j.rol === "criatura") {
-      const vel = velocidadDe(j), mov = Math.max(0, ent(j.movementRemainingFt, vel));
-      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov. ${mov}/${vel} pies` : ""}</small>${critico(j)}</div>${dm ? `<span class="pv"><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
+      const vel = velocidadDe(j), mov = rango(ent(j.movementRemainingFt, vel), 0, vel);
+      const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
+      const diagTxt = diag > 0 ? ` · ${diag} diag.` : "";
+      return `<li class="jug cria${j.visible ? "" : " oculto"}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong><small>Criatura${dm && !j.visible ? ". Oculta a los jugadores" : ""}${dm ? ` · Mov: ${mov}/${vel} ft${diagTxt}` : (esTurno ? ` · Mov: ${mov}/${vel} ft` : "")}</small>${critico(j)}</div>${dm ? `<span class="pv"><label class="mesa-vel">Vel. <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(j.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(j.nombre)} en pies"> ft</label><button class="btn mini" data-cini="${esc(j.id)}">${j.iniciativa == null ? "Tirar d20" : "Volver a tirar"}</button></span>` : ""}</li>`;
     }
     const vidaMax = Math.max(1, ent(j.vidaMax, 10));
     const vida = rango(ent(j.vida, vidaMax), 0, vidaMax);
     const pct = rango((vida / vidaMax) * 100, 0, 100);
     const e = pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto";
-    const vel = velocidadDe(j), mov = Math.max(0, ent(j.movementRemainingFt, vel));
+    const vel = velocidadDe(j), mov = rango(ent(j.movementRemainingFt, vel), 0, vel);
+    const diag = Math.max(0, ent(j.diagonalStepsUsed, 0));
+    const diagTxt = diag > 0 ? ` (${diag} diag.)` : "";
     return `<li class="jug${mio}${clsTurno}"><span class="ini">${j.iniciativa ?? "–"}</span><div class="datos"><strong>${esc(j.nombre)}${badgeTurno(j)}</strong>
-      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} pies · Mov. ${mov}/${vel} pies</small>` : (mio ? `<small>Mov. ${mov}/${vel} pies</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
+      <small>${esc([j.raza, j.clase].filter(Boolean).join(" · "))}</small>${critico(j)}${dm ? `<small>CA ${esc(j.ca ?? "–")} · Percepción pasiva ${pasivaDe(j)} · Vel. ${vel} ft · Mov: ${mov}/${vel} ft${diagTxt}</small>` : (mio || esTurno ? `<small>Mov: ${mov}/${vel} ft${diagTxt}</small>` : "")}${j.capacidades ? `<small>${esc(j.capacidades)}</small>` : ""}${j.nota ? `<small class="nota-j">${esc(j.nota)}</small>` : ""}<div class="barra-vida" data-e="${e}"><i style="width:${pct}%"></i></div></div>
       <span class="pv">${vida}/${vidaMax}${j.temp ? ` +${esc(j.temp)}` : ""}<small>Inspiración ${j.inspiracion || 0}</small>${dm ? `<button class="btn mini" data-ins="${esc(j.id)}">+1 Inspiración</button>` : ""}</span></li>`;
   }).join("") : `<li class="vacio">Nadie ha entrado todavía.</li>`;
 }
@@ -1179,29 +1274,77 @@ function pintarEscena(snap) {
   if (ok) img.src = e.url; else img.removeAttribute("src");
 }
 
-function pintarEnemigos(snap) {
-  S.monstruos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  S.listo.monstruos = true;
-  if (!S.arrastre) pintarFichas();
+function pintarListaEnemigos() {
   const dm = S.yo?.rol === "dm";
-  const lista = S.monstruos;
-  pintarCombate();
-  pintarMesa();
-  sincronizarOrdenCombate();
   if (!dm) return; // el jugador ve las criaturas solo en la Mesa, sin HP, CA ni notas
+  const lista = S.monstruos;
   $("#enemigos").innerHTML = lista.length ? lista.map((m) => {
-    if (!dm) return `<li class="mon"><strong>${esc(m.nombre)}</strong></li>`;
     const pct = rango((m.hp / m.hpMax) * 100, 0, 100);
     const barra = `<div class="barra-vida" data-e="${pct <= 30 ? "bajo" : pct <= 60 ? "medio" : "alto"}"><i style="width:${pct}%"></i></div>`;
+    const vel = velocidadDe(m);
+    const mov = rango(ent(m.movementRemainingFt, vel), 0, vel);
+    const diag = Math.max(0, ent(m.diagonalStepsUsed, 0));
+    const diagTxt = diag > 0 ? ` (${diag} diag.)` : "";
     return `<li class="mon${m.visible ? "" : " oculto"}" data-id="${esc(m.id)}"><strong>${esc(m.nombre)}</strong>
-      <small>CA ${esc(m.ca)}. HP ${m.hp}/${m.hpMax}${m.nota ? ". " + esc(m.nota) : ""}${m.visible ? "" : ". Oculto a los jugadores"}</small>${barra}
+      <small>CA ${esc(m.ca)} · HP ${m.hp}/${m.hpMax} · Mov: ${mov}/${vel} ft${diagTxt}${m.nota ? " · " + esc(m.nota) : ""}${m.visible ? "" : " · Oculto a los jugadores"}</small>${barra}
       <div class="ctrl">
         <button class="btn mini" data-acc="hp" data-d="-5">−5</button><button class="btn mini" data-acc="hp" data-d="-1">−1</button>
         <button class="btn mini" data-acc="hp" data-d="1">+1</button><button class="btn mini" data-acc="hp" data-d="5">+5</button>
         <button class="btn mini sec" data-acc="vis">${m.visible ? "Ocultar" : "Mostrar"}</button>
-        <button class="btn mini dano" data-acc="del">Quitar</button></div></li>`;
-  }).join("") : `<li class="vacio">${dm ? "Aún no agregaste enemigos." : "No hay enemigos a la vista."}</li>`;
+        <button class="btn mini dano" data-acc="del">Quitar</button></div>
+      <div class="ctrl-vel">
+        <span class="nota">Vel. (ft):</span>
+        <button class="btn mini" type="button" data-acc="vel" data-d="-5" aria-label="Restar 5 pies de velocidad a ${esc(m.nombre)}">−5</button>
+        <input class="vel-in" type="number" min="5" step="5" value="${vel}" placeholder="30" data-def="30" data-mvel="${esc(m.id)}" inputmode="numeric" aria-label="Velocidad de ${esc(m.nombre)} en pies">
+        <button class="btn mini" type="button" data-acc="vel" data-d="5" aria-label="Sumar 5 pies de velocidad a ${esc(m.nombre)}">+5</button>
+      </div></li>`;
+  }).join("") : `<li class="vacio">Aún no agregaste enemigos.</li>`;
 }
+
+function pintarEnemigos(snap) {
+  S.monstruos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  S.listo.monstruos = true;
+  if (!S.arrastre) pintarFichas();
+  pintarCombate();
+  pintarMesa();
+  pintarListaEnemigos();
+  sincronizarOrdenCombate();
+}
+
+async function actualizarVelocidadMonstruo(id, rawVel) {
+  if (S.yo?.rol !== "dm" || !S.codigo) return;
+  const m = S.monstruos.find((x) => x.id === id);
+  if (!m) return;
+  const speedFt = parseVelocidad(rawVel);
+  const movementRemainingFt = calcularSaldoTrasCambioVelocidad(m, speedFt, S.mesa?.combatActive);
+  const diagonalStepsUsed = Math.max(0, ent(m.diagonalStepsUsed, 0));
+  try {
+    await updateDoc(doc(db, "mesas", S.codigo, "monstruos", m.id), {
+      speedFt,
+      vel: speedFt,
+      movementRemainingFt,
+      diagonalStepsUsed
+    });
+  } catch (err) { errorRed(err); }
+}
+
+const manejarCambioVelMon = (e) => {
+  const inp = e.target.closest("[data-mvel]");
+  if (!inp || S.yo?.rol !== "dm") return;
+  const speedFt = parseVelocidad(inp.value);
+  inp.value = speedFt;
+  actualizarVelocidadMonstruo(inp.dataset.mvel, speedFt);
+};
+const manejarEnterVelMon = (e) => {
+  if (e.key === "Enter" && e.target.closest("[data-mvel]")) {
+    e.preventDefault();
+    e.target.blur();
+  }
+};
+$("#enemigos").addEventListener("change", manejarCambioVelMon);
+$("#enemigos").addEventListener("keydown", manejarEnterVelMon);
+$("#jugadores").addEventListener("change", manejarCambioVelMon);
+$("#jugadores").addEventListener("keydown", manejarEnterVelMon);
 
 $("#enemigos").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-acc]"), li = b?.closest("li");
@@ -1211,6 +1354,7 @@ $("#enemigos").addEventListener("click", async (e) => {
   try {
     if (b.dataset.acc === "hp") await updateDoc(ref, { hp: rango(m.hp + +b.dataset.d, 0, m.hpMax) });
     else if (b.dataset.acc === "vis") await updateDoc(ref, { visible: !m.visible });
+    else if (b.dataset.acc === "vel") await actualizarVelocidadMonstruo(m.id, velocidadDe(m) + +b.dataset.d);
     else { await deleteDoc(ref); await deleteDoc(refFicha(m.id)); }
   } catch (err) { errorRed(err); }
 });
@@ -1220,6 +1364,7 @@ $("#fMon").addEventListener("submit", async (e) => {
   if (S.yo?.rol !== "dm") return;
   const f = new FormData(e.target), base = f.get("nombre").trim();
   const cant = rango(ent(f.get("cant"), 1), 1, 20), hp = Math.max(1, ent(f.get("hp"), 1)), t0 = Date.now();
+  const speedFt = parseVelocidad(f.get("speedFt"));
   // Nombres únicos en la mesa: si ya existe, la criatura se numera (Goblin 1, Goblin 2…).
   const usados = new Set([...S.jugadores.flatMap((j) => [j.nombre, j.jugador]), ...S.monstruos.map((m) => m.nombre)].map(plano));
   const libre = (n) => !usados.has(plano(n)), nombres = [];
@@ -1229,7 +1374,8 @@ $("#fMon").addEventListener("submit", async (e) => {
     const n0 = S.monstruos.length;
     await Promise.all(nombres.map(async (nom, i) => {
       const r = await addDoc(collection(db, "mesas", S.codigo, "monstruos"), {
-        nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)), vel: 30, movementRemainingFt: 30,
+        nombre: nom, hp, hpMax: hp, ca: Math.max(0, ent(f.get("ca"), 10)),
+        speedFt, vel: speedFt, movementRemainingFt: speedFt, diagonalStepsUsed: 0,
         nota: f.get("nota").trim(), visible: true, orden: t0 + i
       });
       const n = n0 + i;
@@ -1305,20 +1451,111 @@ $("#fichas").addEventListener("pointermove", (e) => {
   const r = $("#fichas").getBoundingClientRect();
   arr.el.style.left = rango(((e.clientX - r.left) / r.width) * 100, 0, 100) + "%";
   arr.el.style.top = rango(((e.clientY - r.top) / r.height) * 100, 0, 100) + "%";
+  if (S.mesa?.combatActive && (S.yo?.rol !== "dm" || esEnemigo(arr.id))) {
+    const f = S.fichas.find((k) => k.id === arr.id);
+    const origX = rango(ent(f?.x, 0), 0, COLS - 1);
+    const origY = rango(ent(f?.y, 0), 0, S.filas - 1);
+    const cx = rango(Math.floor(((e.clientX - r.left) / r.width) * COLS), 0, COLS - 1);
+    const cy = rango(Math.floor(((e.clientY - r.top) / r.height) * S.filas), 0, S.filas - 1);
+    const sujeto = esEnemigo(arr.id) ? S.monstruos.find((m) => m.id === arr.id) : S.yo;
+    const speedFt = velocidadDe(sujeto);
+    const restante = rango(ent(sujeto?.movementRemainingFt, speedFt), 0, speedFt);
+    const prevDiag = Math.max(0, ent(sujeto?.diagonalStepsUsed, 0));
+    const { costo } = calcularCostoMovimiento(origX, origY, cx, cy, prevDiag);
+    const bannerEscena = $("#turnoEscena");
+    if (costo === 0) {
+      bannerEscena.textContent = `⚔️ Mov: ${restante}/${speedFt} ft · Arrastra para mover.`;
+    } else if (costo <= restante) {
+      bannerEscena.textContent = `⚔️ Desplazamiento: ${costo} ft · Quedarían ${restante - costo}/${speedFt} ft.`;
+    } else {
+      bannerEscena.textContent = `⛔ Desplazamiento: ${costo} ft · Faltan ${costo - restante} ft (quedan ${restante}/${speedFt} ft).`;
+    }
+  }
 });
+function aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, ficha, x, y, mov, diag) {
+  if (ficha) { ficha.x = x; ficha.y = y; }
+  if (esCriatura && sujeto) {
+    sujeto.movementRemainingFt = mov;
+    sujeto.diagonalStepsUsed = diag;
+  } else if (!esCriatura && S.yo) {
+    S.yo.movementRemainingFt = mov;
+    S.yo.diagonalStepsUsed = diag;
+    const jDoc = S.jugadores.find((j) => j.id === id);
+    if (jDoc) { jDoc.movementRemainingFt = mov; jDoc.diagonalStepsUsed = diag; }
+    pintarHoja();
+  }
+  pintarCombate();
+  pintarMesa();
+  pintarListaEnemigos();
+  pintarFichas();
+}
+
 async function soltar(e) {
   if (!arr) return;
   const r = $("#fichas").getBoundingClientRect(), id = arr.id;
   arr = null; S.arrastre = false;
   if (!puedeMoverFicha(id)) {
+    pintarCombate();
     pintarFichas();
     return aviso(S.yo?.rol === "dm" ? "Enemigo fuera de turno: movimiento cancelado." : "No es tu turno: movimiento cancelado.");
   }
+  const f = S.fichas.find((k) => k.id === id);
+  const origX = rango(ent(f?.x, 0), 0, COLS - 1);
+  const origY = rango(ent(f?.y, 0), 0, S.filas - 1);
   const x = rango(Math.floor(((e.clientX - r.left) / r.width) * COLS), 0, COLS - 1);
   const y = rango(Math.floor(((e.clientY - r.top) / r.height) * S.filas), 0, S.filas - 1);
-  const f = S.fichas.find((k) => k.id === id); if (f) { f.x = x; f.y = y; }
+  if (x === origX && y === origY) {
+    pintarCombate();
+    pintarFichas();
+    return;
+  }
+
+  const activa = Boolean(S.mesa?.combatActive);
+  const esCriatura = esEnemigo(id);
+  const consumeMovimiento = activa && (S.yo?.rol !== "dm" || esCriatura);
+
+  if (consumeMovimiento) {
+    const sujeto = esCriatura ? S.monstruos.find((m) => m.id === id) : S.yo;
+    const speedFt = velocidadDe(sujeto);
+    const restante = rango(ent(sujeto?.movementRemainingFt, speedFt), 0, speedFt);
+    const prevDiag = Math.max(0, ent(sujeto?.diagonalStepsUsed, 0));
+    const { costo, diag } = calcularCostoMovimiento(origX, origY, x, y, prevDiag);
+
+    if (costo > restante) {
+      const falta = costo - restante;
+      pintarCombate();
+      pintarFichas();
+      const quien = esCriatura ? (sujeto?.nombre || "La criatura") : (S.yo?.nombre || "Tu personaje");
+      return aviso(`${quien}: movimiento insuficiente (${costo} ft pedidos, quedan ${restante} ft; faltan ${falta} ft).`, 4500);
+    }
+
+    const nuevoSaldo = Math.max(0, restante - costo);
+    const nuevasDiag = prevDiag + diag;
+    aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, f, x, y, nuevoSaldo, nuevasDiag);
+
+    try {
+      await Promise.all([
+        updateDoc(refFicha(id), { x, y }),
+        esCriatura
+          ? updateDoc(doc(db, "mesas", S.codigo, "monstruos", id), { movementRemainingFt: nuevoSaldo, diagonalStepsUsed: nuevasDiag })
+          : updateDoc(refJug(id), { movementRemainingFt: nuevoSaldo, diagonalStepsUsed: nuevasDiag })
+      ]);
+    } catch (err) {
+      aplicarEstadoMovimientoLocal(id, esCriatura, sujeto, f, origX, origY, restante, prevDiag);
+      errorRed(err);
+    }
+    return;
+  }
+
+  if (f) { f.x = x; f.y = y; }
+  pintarCombate();
   pintarFichas();
-  try { await updateDoc(refFicha(id), { x, y }); } catch (err) { errorRed(err); }
+  try { await updateDoc(refFicha(id), { x, y }); }
+  catch (err) {
+    if (f) { f.x = origX; f.y = origY; }
+    pintarFichas();
+    errorRed(err);
+  }
 }
 $("#fichas").addEventListener("pointerup", soltar);
 $("#fichas").addEventListener("pointercancel", soltar);

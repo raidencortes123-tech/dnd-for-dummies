@@ -138,6 +138,7 @@
               <label>Cantidad<input name="cant" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
               <label>HP<input name="hp" type="number" min="1" value="7" inputmode="numeric"></label>
               <label>CA<input name="ca" type="number" min="0" value="12" inputmode="numeric"></label>
+              <label>Velocidad (pies)<input name="speedFt" type="number" min="5" step="5" value="30" placeholder="30" data-def="30" inputmode="numeric"></label>
             </div>
             <label>Notas o ataque<input name="nota" maxlength="120" placeholder="Cimitarra +4, 1d6+2 cortante"></label>
             <button class="btn primario" type="submit">Agregar a la mesa</button>
@@ -178,7 +179,7 @@
             <label>HP máximos<input data-h="vidaMax" type="number" min="1" inputmode="numeric"></label>
             <label>HP temporales<input data-h="temp" type="number" min="0" inputmode="numeric"></label>
             <label>Clase de armadura (CA)<input data-h="ca" type="number" min="0" inputmode="numeric"></label>
-            <label>Velocidad (pies)<input data-h="vel" type="number" min="0" inputmode="numeric"></label>
+            <label>Velocidad (pies)<input data-h="speedFt" type="number" min="5" step="5" placeholder="30" data-def="30" inputmode="numeric"></label>
             <label>Dados de golpe<input data-h="dg" maxlength="30" placeholder="3d10"></label>
             <label>Dados de golpe gastados<input data-h="dgUsados" type="number" min="0" inputmode="numeric"></label>
           </div>
@@ -189,7 +190,7 @@
           </div>
           <p class="pv-grande">Iniciativa <b id="hIni">–</b> <span class="nota" id="hTurno"></span></p>
           <p class="nota">Modificador de iniciativa (por Destreza): <b id="hModIni">+0</b></p>
-          <p class="nota">Movimiento restante: <b id="hMov">30</b> pies</p>
+          <p class="nota">Mov: <b id="hMov">30/30 ft</b> <span id="hDiag"></span></p>
           <div class="insp">
             <span>Inspiración</span>
             <b id="hInsp">0</b>
@@ -343,6 +344,7 @@
     <div class="campos">
       <label>HP actuales<input name="vida" type="number" min="0" value="10" inputmode="numeric"></label>
       <label>HP máximos<input name="vidaMax" type="number" min="1" value="10" inputmode="numeric"></label>
+      <label>Velocidad (pies)<input name="speedFt" type="number" min="5" step="5" value="30" placeholder="30" data-def="30" inputmode="numeric"></label>
     </div>
     <fieldset><legend>Características</legend>
       <div class="attrs">
